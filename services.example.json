@@ -1,0 +1,53 @@
+{
+    "docker": {
+        "discover": true,
+        "exclude": []
+    },
+    "services": [
+        {
+            "name": "Example API",
+            "group": "apps",
+            "starred": true,
+            "url": "http://127.0.0.1:8080",
+            "start": "",
+            "stop": "",
+            "checks": [
+                { "type": "http", "url": "http://127.0.0.1:8080/health", "expect": 200, "timeout": 2 }
+            ]
+        },
+        {
+            "name": "Example database",
+            "group": "infra",
+            "starred": false,
+            "url": "",
+            "start": "docker start example-db",
+            "stop": "docker stop example-db",
+            "checks": [
+                { "type": "docker", "container": "example-db" },
+                { "type": "port", "host": "127.0.0.1", "port": 5432 }
+            ]
+        },
+        {
+            "name": "Example daemon",
+            "group": "apps",
+            "starred": false,
+            "url": "",
+            "start": "",
+            "stop": "",
+            "checks": [
+                { "type": "process", "name": "exampled" }
+            ]
+        },
+        {
+            "name": "Example tool",
+            "group": "apps",
+            "starred": false,
+            "url": "",
+            "start": "",
+            "stop": "",
+            "checks": [
+                { "type": "command", "command": "example-tool --ping", "timeout": 5 }
+            ]
+        }
+    ]
+}

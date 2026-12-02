@@ -54,6 +54,7 @@ catro-scripts help <script>   # usage for one script
 - **`renamer`** - batch-renames files with prefixes, suffixes and sorting by name, modification date or creation date.
 - **`screensaver`** - host and renderer for `.screensaver` plugins.
 - **`sanitize`** - scrubs a leaked secret from a repository's full git history.
+- **`services`** - dashboard for the services this host runs: host apps, repo launchers and Docker containers, checked in parallel through the gitignored `services.json` (start from `services.example.json`). `--print` gives a TSV shortlist of starred services, `--pretty` draws it as a rainbow-on-black box, and the interactive view moves with the arrows, opens the URL on enter, starts/stops with `s`/`x` and refreshes with `r`.
 - **`shutdown`** - interactive shutdown timer for Windows, macOS and Linux.
 - **`theme`** - shows and changes the terminal theme.
 - **`timecopy`** - copies file timestamps from one file to another.

@@ -122,6 +122,8 @@ class NoPrivateAnsiTest(unittest.TestCase):
 				"shutdown.py", "installdeps.py",
 				# B8 speech/reader
 				"readerbox.py",
+				# B9 service dashboard
+				"services.py",
 				# the theme command (delegates to tui.__main__)
 				"theme.py")
 

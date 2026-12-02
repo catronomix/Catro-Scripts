@@ -16,7 +16,7 @@ Windows Registry Editor Version 5.00
 "Icon"="powershell.exe"
 
 [HKEY_CLASSES_ROOT\Directory\shell\OpenCmdHere\command]
-@="powershell.exe -NoProfile -NoExit -Command \"pushd '%V'; (New-Object -ComObject WScript.Shell).SendKeys('catro-scripts ')\""
+@="powershell.exe -NoExit -Command \"pushd '%V'; (New-Object -ComObject WScript.Shell).SendKeys('catro-scripts ')\""
 
 ; Add "catro-script here" to the right-click menu for the background of a folder
 [HKEY_CLASSES_ROOT\Directory\Background\shell\OpenCmdHere]
@@ -24,7 +24,7 @@ Windows Registry Editor Version 5.00
 "Icon"="powershell.exe"
 
 [HKEY_CLASSES_ROOT\Directory\Background\shell\OpenCmdHere\command]
-@="powershell.exe -NoProfile -NoExit -Command \"pushd '%V'; (New-Object -ComObject WScript.Shell).SendKeys('catro-scripts ')\""
+@="powershell.exe -NoExit -Command \"pushd '%V'; (New-Object -ComObject WScript.Shell).SendKeys('catro-scripts ')\""
 
 ; Add "catro-script here" to the right-click menu for Drives
 [HKEY_CLASSES_ROOT\Drive\shell\OpenCmdHere]
@@ -32,7 +32,7 @@ Windows Registry Editor Version 5.00
 "Icon"="powershell.exe"
 
 [HKEY_CLASSES_ROOT\Drive\shell\OpenCmdHere\command]
-@="powershell.exe -NoProfile -NoExit -Command \"pushd '%V'; (New-Object -ComObject WScript.Shell).SendKeys('catro-scripts ')\""
+@="powershell.exe -NoExit -Command \"pushd '%V'; (New-Object -ComObject WScript.Shell).SendKeys('catro-scripts ')\""
 
 ; Add "catro-script here" to the right-click menu for Files
 [HKEY_CLASSES_ROOT\*\shell\OpenCmdHere]
@@ -40,4 +40,4 @@ Windows Registry Editor Version 5.00
 "Icon"="powershell.exe"
 
 [HKEY_CLASSES_ROOT\*\shell\OpenCmdHere\command]
-@="powershell.exe -NoProfile -NoExit -Command \"(New-Object -ComObject WScript.Shell).SendKeys('catro-scripts %1 ')\""
+@="powershell.exe -NoExit -Command \"(New-Object -ComObject WScript.Shell).SendKeys('catro-scripts %1 ')\""
