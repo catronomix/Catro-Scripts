@@ -579,8 +579,8 @@ class LauncherViewTest(unittest.TestCase):
 			"options")
 		self.views.handle(state, "enter")
 		self.views.draw(self.Screen(), state, self.cap())
-		keys = [row["key"] for row in state["options"]["rows"]]
-		for _ in range(keys.index("save")):  # walk down to the Save button
+		for _ in range(state["options"]["rows"].index(
+				state["options"]["rows"][-1])):  # walk down to the buttons row
 			self.views.handle(state, "down")
 		tui.config.CONFIG_FILE = self.folder  # a directory: writes raise OSError
 		self.views.handle(state, "enter")
@@ -588,6 +588,80 @@ class LauncherViewTest(unittest.TestCase):
 		self.views.draw(screen, state, cap)
 		self.assertIs(state["saved"], False)
 		self.assertIn("[warn]", screen.getvalue())
+
+	def test_options_pane_shows_exactly_seven_controls_one_per_row(self):
+		state = self.state()
+		state["focus"] = [item["kind"] for item in state["items"]].index(
+			"options")
+		self.views.handle(state, "enter")
+		screen = self.Screen()
+		self.views.draw(screen, state, self.cap())
+		rows = state["options"]["rows"]
+		self.assertEqual(len(rows), 7)
+		text = tui.text.strip_ansi(screen.getvalue())
+		lines = text.splitlines()
+		labels = ["Theme", "Inline scripts: use embedded terminal",
+				  "TUI scripts: use embedded terminal",
+				  "Print command history on close", "Preferred editor:",
+				  "Save history"]
+		hits = []
+		for label in labels:
+			found = [index for index, line in enumerate(lines) if label in line]
+			self.assertTrue(found, "missing control: " + label)
+			hits.append(found[0])
+		self.assertEqual(len(set(hits)), len(labels),
+						 "controls must each own a row")
+		self.assertIn("<script filename>", lines[hits[4]])
+		buttons = [index for index, line in enumerate(lines)
+				   if "Save" in line and "Revert" in line and "Cancel" in line]
+		self.assertEqual(len(buttons), 1, "Save/Revert/Cancel must share a row")
+		self.assertNotIn(buttons[0], hits)
+
+	def test_options_save_persists_and_revert_reloads_from_disk(self):
+		state = self.state()
+		state["focus"] = [item["kind"] for item in state["items"]].index(
+			"options")
+		self.views.handle(state, "enter")
+		self.views.draw(self.Screen(), state, self.cap())
+		rows = state["options"]["rows"]
+		rows[1]["widget"].toggle()          # inline terminal
+		rows[4]["widget"].value = "nano -w"  # editor command
+		rows[5]["limit"].value = "42"        # max entries
+		state["options"]["focus"] = 6        # the buttons row: Save is selected
+		self.views.handle(state, "enter")
+		self.assertIs(state["saved"], True)
+		self.assertEqual(tui.config.get("tui", "inline_terminal"), "1")
+		self.assertEqual(tui.config.get("tui", "editor"), "nano -w")
+		self.assertEqual(tui.config.get("tui", "history_limit"), "42")
+		state["options"]["focus"] = 6
+		self.views.handle(state, "right")    # Revert
+		self.views.handle(state, "enter")
+		self.assertIsNone(state["options"])
+		self.views.draw(self.Screen(), state, self.cap())
+		reloaded = state["options"]["rows"]
+		self.assertEqual(reloaded[4]["widget"].value, "nano -w",
+						 "Revert must reload the saved editor command")
+		self.assertEqual(reloaded[5]["limit"].value, "42")
+
+	def test_options_revert_button_reloads_and_cancel_discards(self):
+		state = self.state()
+		state["focus"] = [item["kind"] for item in state["items"]].index(
+			"options")
+		self.views.handle(state, "enter")
+		self.views.draw(self.Screen(), state, self.cap())
+		state["options"]["rows"][4]["widget"].value = "vim"
+		state["options"]["focus"] = 6
+		self.views.handle(state, "right")   # Revert
+		self.views.handle(state, "enter")
+		self.views.draw(self.Screen(), state, self.cap())
+		self.assertEqual(state["options"]["rows"][4]["widget"].value, "")
+		state["options"]["rows"][4]["widget"].value = "vim"
+		state["options"]["focus"] = 6
+		self.views.handle(state, "right")   # Revert
+		self.views.handle(state, "right")   # Cancel
+		self.views.handle(state, "enter")
+		self.assertEqual(state["pane"], "left")
+		self.assertIsNone(state["options"])
 
 	def test_end_key_clamps_help_scroll_so_up_moves(self):
 		cap = tui.Capabilities(level="16", unicode=True, width=80,
