@@ -540,6 +540,18 @@ class LauncherViewTest(unittest.TestCase):
 		self.assertEqual(result[0], "edit")
 		self.assertTrue(result[1].endswith("__main__.py"), result[1])
 
+	def test_history_wheel_and_arrows_move_the_right_pane(self):
+		state = self.state()
+		state["mode"] = "history"
+		state["pane"] = "right"
+		state["history"] = ["script:a", "script:b", "script:c"]
+		self.assertIsNone(self.views.handle(state, "mouse:wheel-down:40:5"))
+		self.assertEqual(state["history_focus"], 1)
+		self.assertIsNone(self.views.handle(state, "down"))
+		self.assertEqual(state["history_focus"], 2)
+		self.views.handle(state, "up")
+		self.assertEqual(state["history_focus"], 1)
+
 	def test_history_is_newest_first_deduplicated_and_capped(self):
 		for index in range(self.views.HISTORY_LIMIT + 2):
 			self.views.remember("script", "s{}".format(index))

@@ -725,11 +725,11 @@ def _move(state, delta):
 	state["args"] = None
 
 
-def _move_history(rows, state):
-	"""Rows the right pane may move through: history entries or args."""
-	if not rows:
+def _move_history(state, step):
+	"""Move the right pane's history selection by `step` rows."""
+	if not state["history"]:
 		return
-	state["history_focus"] = (state["history_focus"] + rows) % len(
+	state["history_focus"] = (state["history_focus"] + step) % len(
 		state["history"])
 
 
