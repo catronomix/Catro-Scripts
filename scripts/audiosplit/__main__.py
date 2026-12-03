@@ -201,6 +201,12 @@ def main():
 		print("Please install it using: pip install pydub")
 		sys.exit(1)
 
+	# pydub resolves "ffmpeg"/"ffprobe" from PATH itself, so on its own it would
+	# run a different build than the one check_ffmpeg() just verified; pin both
+	# to the bundled binaries so every run uses the same ffmpeg.
+	AudioSegment.converter = FFMPEG_BIN
+	AudioSegment.ffprobe = get_bin_path("ffprobe")
+
 	if not check_ffmpeg():
 		print()
 		print(tui.status("warn", "FFmpeg is missing or not found.", cap=cap))
