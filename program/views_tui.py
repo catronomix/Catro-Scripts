@@ -5,17 +5,23 @@
 The view a bare `catro-scripts` opens on a terminal: a masthead, a thin left
 column of script and action buttons plus the utility rows, and a right pane that
 explains the focused item (description, usage, argument checklist and the exact
-command line). Everything paints through `tui` chrome, so the palette, colour
-levels, ASCII fallback and themes apply unchanged.
+command line). Everything paints through `tui` chrome/widgets on a `Canvas`, so
+the palette, colour levels, ASCII fallback, themes and mouse reporting apply
+unchanged.
 
 Keys:
-	UP/DOWN		move through the column
-	ENTER/SPACE/RIGHT	run the focused script or action
+	UP/DOWN		move through the active pane
+	ENTER/SPACE	open a script's args screen, run an action, or press a control
+	RIGHT		move into the right pane
+	LEFT		back out of the right pane (never quits)
 	H		toggle the help page for the focused item
-	E		edit the backing file in $VISUAL/$EDITOR
-	ESC/LEFT	back out of a pane, or leave the launcher
+	E		edit the backing file in micro/nano/vim (or [tui] editor)
+	ESC		back out of a pane, or leave the launcher
+	Q		leave the launcher (except while a text field is editing)
+	TAB		switch panes
 
-Options and history panes read and write `config.ini` through `tui.config`.
+Options and history panes read and write `config.ini` through `tui.config`;
+the options Theme control writes `theme.ini` through `tui.theme_engine`.
 Returning `None` means "leave with status 0"; a `("run", kind, id)` tuple is the
 selection the launcher hands to `program.dispatch`.
 """
@@ -23,10 +29,13 @@ selection the launcher hands to `program.dispatch`.
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 
 import tui
+import tui.mouse
+import tui.theme_engine
 
 import utils.scan as scan
 from program import views_help
@@ -39,13 +48,22 @@ MIN_WIDTH = 52
 MIN_HEIGHT = 14
 HISTORY_LIMIT = 10
 HISTORY_KEY = "|"
-FOOTER = ("UP/DOWN move   ENTER/SPACE/RIGHT run   H help   "
-		  "E edit   ESC quit")
-OPTIONS = (
-	("color.level", "color", "level", ("auto", "none", "16", "256", "true")),
-	("table.style", "table", "style", ("auto", "unicode", "ascii")),
-)
+FOOTER = ("UP/DOWN move   ENTER open   H help   E edit   TAB pane   "
+		  "mouse ready   ESC/Q quit")
+LOOKS = ("soft", "light", "dark")
 
+# `[tui]` settings the options pane persists; (default) is the shipped value.
+OPTION_DEFAULTS = {
+	"inline_terminal": "1",
+	"tui_terminal": "1",
+	"print_history": "0",
+	"editor": "",
+	"save_history": "1",
+	"history_limit": str(HISTORY_LIMIT),
+}
+EDITOR_CHAIN = ("micro", "nano", "vim")
+
+_ANSI = re.compile("(\x1b\\[[0-9;]*m)")
 _ARG = re.compile(r"\[([^\[\]]+)\]|<([^<>]+)>|(?<![\w-])(--?[A-Za-z][\w-]*)")
 
 
@@ -118,7 +136,7 @@ def build_items(records, actions):
 				 for name, details in actions.items())
 	items.append(_special_item("history", "Recently launched commands."))
 	items.append(_special_item("options",
-							   "Write color.level and table.style to config.ini."))
+							   "Theme, terminal and history preferences."))
 	items.append(_special_item("exit", "Leave the launcher (exit 0)."))
 	return items
 
@@ -129,13 +147,29 @@ def history():
 	return [token for token in raw.split(HISTORY_KEY) if token]
 
 
+def _flag(name, default):
+	"""One boolean `[tui]` setting; unreadable values fall back to `default`."""
+	value = config.get("tui", name, "1" if default else "0")
+	return str(value).strip().lower() not in ("0", "false", "no", "off", "")
+
+
+def _history_limit():
+	"""The configured history cap, never below one entry."""
+	try:
+		return max(1, int(config.get("tui", "history_limit", HISTORY_LIMIT)))
+	except (TypeError, ValueError):
+		return HISTORY_LIMIT
+
+
 def remember(kind, name):
 	"""Push one run onto config.ini history; False when the write failed."""
+	if not _flag("save_history", True):
+		return True
 	token = "{}:{}".format(kind, name)
 	entries = [item for item in history() if item != token]
 	entries.insert(0, token)
 	return config.set("tui", "history",
-					  HISTORY_KEY.join(entries[:HISTORY_LIMIT]))
+					  HISTORY_KEY.join(entries[:_history_limit()]))
 
 
 def _split_token(token):
@@ -143,248 +177,773 @@ def _split_token(token):
 	return kind, name
 
 
-def edit_file(path):
-	"""Open `path` in $VISUAL/$EDITOR, else the platform's plain editor."""
+def editor_command():
+	"""`[tui] editor`, then micro -> nano -> vim, then $VISUAL/$EDITOR."""
+	configured = config.get("tui", "editor", "") or ""
+	editor = str(configured).strip()
+	if editor:
+		return shlex.split(editor)
+	for candidate in EDITOR_CHAIN:
+		found = shutil.which(candidate)
+		if found:
+			return [found]
 	editor = os.environ.get("VISUAL") or os.environ.get("EDITOR")
-	command = shlex.split(editor) if editor else [
-		"notepad" if os.name == "nt" else "vi"]
-	subprocess.call(command + [path])
+	if editor:
+		return shlex.split(editor)
+	return None
+
+
+def edit_file(path):
+	"""Open `path` in the preferred editor; report when no editor is installed."""
+	command = editor_command()
+	if command is None:
+		sys.stderr.write(tui.status(
+			"error", "No editor found: install micro, nano or vim, or set "
+			"[tui] editor in config.ini.") + "\n")
+		return False
+	return subprocess.call(command + [path]) == 0
 
 
 def _entries(items):
-	"""Left-column lines: section headers and the selectable rows between them."""
+	"""Left-column sections: (title, [(kind, value)]) in display order."""
 	scripts = [index for index, item in enumerate(items)
 			   if item["kind"] == "script"]
 	actions = [index for index, item in enumerate(items)
 			   if item["kind"] == "action"]
-	entries = [("head", "SCRIPTS")] + [("item", index) for index in scripts]
-	entries.append(("head", "ACTIONS"))
-	if actions:
-		entries.extend(("item", index) for index in actions)
-	else:
-		entries.append(("empty", "(no actions saved)"))
-	return entries
-
-
-def _specials(items):
-	return [index for index, item in enumerate(items)
-			if item["kind"] in ("history", "options", "exit")]
+	specials = [index for index, item in enumerate(items)
+				if item["kind"] in ("history", "options", "exit")]
+	groups = [("SCRIPTS", [("item", index) for index in scripts])]
+	groups.append(("ACTIONS",
+				   [("item", index) for index in actions]
+				   or [("empty", "(no actions saved)")]))
+	groups.append(("NAVIGATE", [("item", index) for index in specials]))
+	return groups
 
 
 def _row(text, width, *, focused=False, cap=None):
-	"""One full-width left-column row, highlighted like `tui.menu`."""
-	text = tui.truncate(" " + text, width)
+	"""One full-width left-column row with a colour-independent `>` marker."""
+	marker = "> " if focused else "  "
+	text = tui.truncate(marker + text, width)
 	return tui.fill(text, width,
 					fg="fg-accent" if focused else "fg",
-					bg="bg-inside-active" if focused else "bg", cap=cap)
+					bg="bg-inside-active" if focused else "bg-inside", cap=cap)
 
 
-def _left(state, list_height, width, cap):
+def _left_lines(state, width, cap):
+	"""Full left column as (lines, line -> item index) with decorated panels."""
 	items = state["items"]
-	entries = _entries(items)
 	focus = state["focus"]
-	positions = {index: row for row, (kind, index) in enumerate(entries)
-				 if kind == "item"}
-	position = positions.get(focus)
-	offset = state["offset"]
-	if position is not None:
-		if position < offset:
-			offset = position
-		elif position >= offset + list_height:
-			offset = position - list_height + 1
-	offset = max(0, min(offset, max(0, len(entries) - list_height)))
-	state["offset"] = offset
-
-	lines = []
-	for kind, value in entries[offset:offset + list_height]:
-		if kind == "head":
-			lines.append(_row(value, width, cap=cap))
-		elif kind == "empty":
-			lines.append(tui.fill(tui.truncate("   " + value, width), width,
-								  fg="fg-muted", cap=cap))
-		else:
-			lines.append(_row(items[value]["label"], width,
-							  focused=value == focus, cap=cap))
-
-	lines.append(tui.rule(width, cap=cap))
-	for index in _specials(items):
-		label = tui.button(items[index]["label"], focused=index == focus,
-						   cap=cap)
-		lines.append(tui.pad(tui.truncate(label, width), width))
-	return lines
+	lines, owners = [], []
+	pane_active = state.get("pane", "left") == "left"
+	for title, entries in _entries(items):
+		body, body_owners = [], []
+		group_focus = False
+		for kind, value in entries:
+			if kind == "empty":
+				body.append(tui.style("   " + value, fg="fg-muted",
+									  bg="bg-inside", cap=cap))
+				body_owners.append(None)
+				continue
+			focused = value == focus
+			group_focus = group_focus or focused
+			body.append(_row(items[value]["label"], max(1, width - 6),
+							 focused=focused, cap=cap))
+			body_owners.append(value)
+		panel = tui.panel(title, body, width=width, cap=cap,
+						  active=pane_active and group_focus).splitlines()
+		lines.append(panel[0])
+		owners.append(None)
+		for line, owner in zip(panel[1:1 + len(body)], body_owners):
+			lines.append(line)
+			owners.append(owner)
+		if len(panel) > len(body) + 1:
+			lines.append(panel[-1])
+			owners.append(None)
+	return lines, owners
 
 
-def _section(rows, title, *, cap):
-	rows.append(tui.style(title, fg="header-fg", bold=True, cap=cap))
+def _ink(text, cap, *, fg="fg", bold=False):
+	"""Right-pane text always carries both halves of a themed pair."""
+	return tui.style(text, fg=fg, bg="bg-inside", bold=bold, cap=cap)
 
 
-def _browse_detail(item, width, cap):
-	rows = [tui.style(tui.truncate(item["label"], width), fg="header-fg",
-					  bold=True, cap=cap), tui.rule(width, cap=cap)]
-	for line in tui.wrap(item["description"], width):
-		rows.append(tui.style(line, fg="fg", cap=cap))
+def _browse_rows(item, width, cap):
+	"""Description, usage, args and command lines for one script/action."""
+	rows = []
+	for line in tui.wrap(item["description"], max(1, width - 6)):
+		rows.append(_ink(line, cap))
 	if item["usage"]:
 		rows.append("")
-		_section(rows, "USAGE", cap=cap)
+		rows.append(_ink("USAGE", cap, fg="header-fg", bold=True))
 		for line in item["usage"]:
-			rows.append(tui.style(tui.truncate("  " + line, width),
-								  fg="fg", cap=cap))
+			rows.append(_ink(tui.truncate("  " + line, width - 6), cap))
 	if item["args"]:
 		rows.append("")
-		_section(rows, "ARGUMENTS", cap=cap)
+		rows.append(_ink("ARGUMENTS", cap, fg="header-fg", bold=True))
 		for name in item["args"]:
-			rows.append(tui.style(tui.truncate("  [ ] " + name, width),
-								  fg="fg-muted", cap=cap))
+			rows.append(_ink(tui.truncate("  [ ] " + name, width - 6), cap,
+							 fg="fg-muted"))
 	if item["kind"] in ("script", "action"):
 		command = ("catro-scripts " + item["id"] if item["kind"] == "script"
 				   else "catro-scripts . " + item["id"])
 		rows.append("")
-		_section(rows, "COMMAND", cap=cap)
-		for line in tui.wrap(command, width):
-			rows.append(tui.style(line, fg="fg-accent", cap=cap))
+		rows.append(_ink("COMMAND", cap, fg="header-fg", bold=True))
+		for line in tui.wrap(command, max(1, width - 6)):
+			rows.append(_ink(line, cap, fg="fg-accent"))
 	return rows
 
 
-def _options_detail(state, width, cap):
-	rows = [tui.style("OPTIONS", fg="header-fg", bold=True, cap=cap),
-			tui.rule(width, cap=cap)]
-	for index, (name, section, key, values) in enumerate(OPTIONS):
-		value = config.get(section, key, "auto")
-		rows.append(_row("{}  {}".format(name, value), width,
-						 focused=index == state["option"], cap=cap))
-	rows.append("")
-	rows.append(tui.status("info", "ENTER/SPACE cycles, ESC returns.",
-						   width=width, cap=cap))
-	if state["saved"] is False:
-		rows.append(tui.status("warn",
-							   "Could not save to " + str(config.path()),
-							   width=width, cap=cap))
-	else:
-		rows.append(tui.status("info", "Saved to " + str(config.path()),
-							   width=width, cap=cap))
-	return rows
-
-
-def _history_detail(state, width, cap):
-	rows = [tui.style("HISTORY", fg="header-fg", bold=True, cap=cap),
-			tui.rule(width, cap=cap)]
+def _history_rows(state, width, cap):
 	entries = state["history"]
 	if not entries:
-		rows.append(tui.status("warn", "No commands run yet.", width=width,
-							   cap=cap))
-		return rows
+		return [tui.status("warn", "No commands run yet.", width=width - 6,
+						   bg="bg-inside", cap=cap)]
+	rows = []
 	for index, token in enumerate(entries):
 		kind, name = _split_token(token)
 		label = "catro-scripts " + (name if kind == "script"
 									else ". " + name)
-		rows.append(_row(label, width, focused=index == state["history_focus"],
+		rows.append(_row(label, max(1, width - 6),
+						 focused=index == state.get("history_focus", 0),
 						 cap=cap))
 	rows.append("")
-	rows.append(tui.status("info", "ENTER runs, ESC returns.", width=width,
-						   cap=cap))
+	rows.append(tui.status("info", "ENTER runs, ESC returns.",
+						   width=width - 6, bg="bg-inside", cap=cap))
 	return rows
 
 
-def _help_detail(item, state, width, cap):
-	rows = [tui.style("HELP: " + item["label"], fg="header-fg", bold=True,
-					  cap=cap), tui.rule(width, cap=cap)]
+def _help_rows(item, state, width, cap):
+	rows = []
 	doc = item["doc"] or item["description"]
 	for line in doc.splitlines():
 		expanded = line.replace("\t", "    ")
-		rows.append(tui.style(tui.truncate(expanded, width), fg="fg",
-							  cap=cap))
-	start = min(state["help_scroll"], max(0, len(rows) - 2))
+		rows.append(_ink(tui.truncate(expanded, width - 6), cap))
+	start = min(state.get("help_scroll", 0), max(0, len(rows) - 2))
 	state["help_scroll"] = start
-	return rows[:2] + rows[2 + start:]
+	return rows[start:]
 
 
-def _detail(state, width, cap):
-	if state["help"]:
-		return _help_detail(state["items"][state["focus"]], state, width, cap)
+# --------------------------------------------------------------------------- #
+# Widget-backed panes: options, script arguments
+# --------------------------------------------------------------------------- #
+
+def _options_rows(state, width, cap):
+	"""The options pane's rows; each carries the widget that edits it."""
+	options = state.get("options")
+	if not options:
+		look = tui.palette.look()
+		index = LOOKS.index(look) if look in LOOKS else 0
+		options = {"rows": None, "focus": 0, "editing": False}
+		options["rows"] = [
+			{"kind": "select", "key": "theme", "label": "Theme",
+			 "widget": tui.SelectField(0, 0, LOOKS, index=index, cap=cap)},
+			{"kind": "check", "key": "inline_terminal",
+			 "label": "Inline scripts embedded terminal",
+			 "widget": tui.CheckField(
+				 0, 0, "Inline scripts embedded terminal",
+				 _flag("inline_terminal", True), cap=cap)},
+			{"kind": "check", "key": "tui_terminal",
+			 "label": "TUI scripts embedded terminal",
+			 "widget": tui.CheckField(
+				 0, 0, "TUI scripts embedded terminal",
+				 _flag("tui_terminal", True), cap=cap)},
+			{"kind": "check", "key": "print_history",
+			 "label": "Print command history on close",
+			 "widget": tui.CheckField(
+				 0, 0, "Print command history on close",
+				 _flag("print_history", False), cap=cap)},
+			{"kind": "text", "key": "editor", "label": "Editor command",
+			 "widget": tui.TextField(
+				 0, 0, config.get("tui", "editor", ""),
+				 width=max(10, width - 34), cap=cap)},
+			{"kind": "check", "key": "save_history",
+			 "label": "Save history",
+			 "widget": tui.CheckField(0, 0, "Save history",
+									  _flag("save_history", True), cap=cap)},
+			{"kind": "text", "key": "history_limit", "label": "Max entries",
+			 "widget": tui.TextField(
+				 0, 0, config.get("tui", "history_limit", str(HISTORY_LIMIT)),
+				 width=8, validator=lambda value: value.isdigit())},
+			{"kind": "button", "key": "save", "label": "",
+			 "widget": tui.Button(0, 0, "Save", cap=cap)},
+			{"kind": "button", "key": "revert", "label": "",
+			 "widget": tui.Button(0, 0, "Revert", cap=cap)},
+			{"kind": "button", "key": "cancel", "label": "",
+			 "widget": tui.Button(0, 0, "Cancel", cap=cap)},
+		]
+		state["options"] = options
+	return options
+
+
+def _options_reset(state):
+	"""Drop pending edits so the next draw reloads them from disk."""
+	state["options"] = None
+
+
+def _options_save(state):
+	"""Persist every pending control; True only when all writes succeeded."""
+	options = state.get("options") or {}
+	ok = True
+	values = {}
+	for row in options.get("rows") or []:
+		key, widget = row["key"], row["widget"]
+		if row["kind"] == "check":
+			values[key] = "1" if widget.value else "0"
+		elif row["kind"] == "text":
+			values[key] = widget.value.strip()
+		elif row["kind"] == "select":
+			values[key] = widget.selected()
+	for key, value in values.items():
+		if key == "theme":
+			if value != tui.palette.look():
+				try:
+					ok = tui.theme_engine.set_selection(look=value) and ok
+				except tui.theme_engine.ThemeError:
+					ok = False
+		elif key in OPTION_DEFAULTS:
+			ok = config.set("tui", key, value) and ok
+	state["saved"] = ok
+	return ok
+
+
+def _options_rows_body(state, width, cap):
+	"""Rows for the options pane: text rows plus the widget rows themselves."""
+	options = _options_rows(state, width, cap)
+	focus = options["focus"]
+	rows = []
+
+	def add(line="", widget=None, control=None):
+		focused = control is not None and options["rows"].index(
+			control) == focus
+		if widget is not None and not line:
+			line = _ink("> " if focused else "  ", cap)
+		rows.append({"line": line,
+					 "widgets": [(widget, 2)] if widget else [],
+					 "focused": focused, "control": control})
+
+	for control in options["rows"]:
+		kind = control["kind"]
+		if kind == "button":
+			add("", control["widget"], control)
+			continue
+		if kind == "select":
+			add(_ink(control["label"], cap, fg="fg-muted"))
+			add("", control["widget"], control)
+			continue
+		if kind == "check":
+			add("", control["widget"], control)
+			continue
+		# text
+		add(_ink(control["label"], cap, fg="fg-muted"))
+		add("", control["widget"], control)
+		if control["key"] == "editor":
+			rows.append({"line": _ink("     <script filename>", cap,
+									  fg="fg-muted"), "widgets": [],
+						 "focused": False, "control": None})
+	rows.append({"line": "", "widgets": [], "focused": False,
+				 "control": None})
+	if state.get("saved") is False:
+		rows.append({"line": tui.status(
+			"warn", "Could not save to " + str(config.path()),
+			width=width - 6, bg="bg-inside", cap=cap), "widgets": [],
+			"focused": False, "control": None})
+	elif state.get("saved"):
+		rows.append({"line": tui.status(
+			"info", "Saved to " + str(config.path()),
+			width=width - 6, bg="bg-inside", cap=cap), "widgets": [],
+			"focused": False, "control": None})
+	return rows
+
+
+def _args_panel(state, width, cap):
+	"""Per-script argument controls, rebuilt when the focused item changes."""
 	item = state["items"][state["focus"]]
-	if item["kind"] == "options":
-		return _options_detail(state, width, cap)
-	if item["kind"] == "history":
-		return _history_detail(state, width, cap)
-	return _browse_detail(item, width, cap)
+	panel = state.get("args")
+	if panel and panel.get("id") == item["id"]:
+		return panel
+	rows = []
+	for name in item["args"]:
+		rows.append({
+			"name": name,
+			"check": tui.CheckField(0, 0, name, False,
+									width=max(6, min(18, len(name) + 4)),
+									cap=cap),
+			"field": tui.TextField(0, 0, "", width=max(8, width - 26),
+								   cap=cap),
+		})
+	run = tui.Button(0, 0, "Run", cap=cap)
+	panel = {"id": item["id"], "rows": rows, "run": run, "focus": 0,
+			 "editing": False}
+	state["args"] = panel
+	return panel
+
+
+def _args_rows_body(state, width, cap):
+	item = state["items"][state["focus"]]
+	panel = _args_panel(state, state.get("right_width", 60), cap)
+	rows = []
+	for line in tui.wrap(item["description"], max(1, width - 6)):
+		rows.append({"line": _ink(line, cap), "widgets": [],
+					 "focused": False, "control": None})
+	if item["usage"]:
+		rows.append({"line": "", "widgets": [], "focused": False,
+					 "control": None})
+		rows.append({"line": _ink("USAGE", cap, fg="header-fg", bold=True),
+					 "widgets": [], "focused": False, "control": None})
+		for line in item["usage"]:
+			rows.append({"line": _ink(
+				tui.truncate("  " + line, width - 6), cap), "widgets": [],
+				"focused": False, "control": None})
+	rows.append({"line": "", "widgets": [], "focused": False,
+				 "control": None})
+	rows.append({"line": _ink("ARGUMENTS", cap, fg="header-fg", bold=True),
+				 "widgets": [], "focused": False, "control": None})
+	if not panel["rows"]:
+		rows.append({"line": tui.status(
+			"info", "No arguments: ENTER runs immediately.",
+			width=width - 6, bg="bg-inside", cap=cap), "widgets": [],
+			"focused": False, "control": None})
+	for index, entry in enumerate(panel["rows"]):
+		focused = index == panel["focus"]
+		rows.append({
+			"line": _ink(("> " if focused else "  "), cap),
+			"widgets": [(entry["check"], 2),
+						(entry["field"], 2 + entry["check"].width + 1)],
+			"focused": focused, "control": entry})
+	command = "catro-scripts " + item["id"]
+	checked = [entry["name"] for entry in panel["rows"]
+			   if entry["check"].value]
+	if checked:
+		command += " " + " ".join(checked)
+	rows.append({"line": "", "widgets": [], "focused": False,
+				 "control": None})
+	rows.append({"line": _ink("COMMAND", cap, fg="header-fg", bold=True),
+				 "widgets": [], "focused": False, "control": None})
+	for line in tui.wrap(command, max(1, width - 6)):
+		rows.append({"line": _ink(line, cap, fg="fg-accent"), "widgets": [],
+					 "focused": False, "control": None})
+	rows.append({"line": "", "widgets": [], "focused": False,
+				 "control": None})
+	focused = panel["focus"] == len(panel["rows"])
+	rows.append({"line": _ink(("> " if focused else "  "), cap),
+				 "widgets": [(panel["run"], 2)], "focused": focused,
+				 "control": None})
+	return rows
+
+
+# --------------------------------------------------------------------------- #
+# Painting
+# --------------------------------------------------------------------------- #
+
+def _blit(canvas, x, y, text, limit=None):
+	"""Paint one styled string cell by cell, honouring its SGR runs."""
+	column, style = int(x), ""
+	stop = canvas.width if limit is None else min(canvas.width, x + limit)
+	for token in _ANSI.split(str(text)):
+		if not token:
+			continue
+		if _ANSI.fullmatch(token):
+			style = None if token == tui.palette.RESET else token
+			continue
+		for char in token:
+			if column >= stop:
+				return
+			canvas.draw_char(column, y, char, style)
+			column += 1
+
+
+def _paint_panel(canvas, x, y, width, height, title, rows, state, cap,
+				 *, active=False):
+	"""Paint a titled panel plus any widgets its rows carry."""
+	body = [row.get("line", "") for row in rows]
+	lines = tui.panel(title, body, width=width, cap=cap,
+					  active=active).splitlines()
+	for offset, line in enumerate(lines):
+		if offset >= height:
+			break
+		_blit(canvas, x, y + offset, line, width)
+	widgets = []
+	for offset, row in enumerate(rows):
+		if offset + 1 >= height - 1:
+			break
+		for widget, indent in row.get("widgets", []):
+			widget.x = x + 2 + indent
+			widget.y = y + 1 + offset
+			widget.draw(canvas, focused=row.get("focused", False))
+			widgets.append((widget, row))
+	return widgets
+
+
+def _background(canvas, cap):
+	"""One paired fg/bg ground for the whole page (issue #68)."""
+	colour = tui.palette.prefix(fg="fg", bg="bg", cap=cap) or None
+	for row in canvas._buffer:  # noqa: SLF001 - the canvas owns its grid
+		for column in range(canvas.width):
+			row[column] = " "
+	for line in canvas._colors:  # noqa: SLF001
+		for column in range(canvas.width):
+			line[column] = colour
 
 
 def draw(screen, state, cap):
 	"""Paint one frame on `screen`; the grid is sized from the real terminal."""
 	width = max(1, screen.size()[0])
 	height = max(1, screen.size()[1])
-	stream = screen
-	stream.write(tui.screen.CLEAR_HOME)
 	if width < MIN_WIDTH or height < MIN_HEIGHT:
-		stream.write(tui.status(
+		screen.write(tui.status(
 			"warn", "Terminal too small; resize to at least {}x{} or press "
 			"ESC.".format(MIN_WIDTH, MIN_HEIGHT), cap=cap) + "\n")
-		stream.flush()
+		screen.flush()
 		return
+	_ensure(state)
+	canvas = tui.Canvas(width, height, stream=screen)
+	_background(canvas, cap)
 
 	header = tui.header(
 		"CATRO SCRIPTS",
-		"{} scripts, {} actions".format(
+		"{} scripts, {} actions   focus: {}".format(
 			sum(1 for item in state["items"] if item["kind"] == "script"),
-			sum(1 for item in state["items"] if item["kind"] == "action")),
-		width=width, cap=cap).splitlines()
-	footer = tui.fill(FOOTER, width, bg="header-bg", fg="header-fg", cap=cap)
-	body_height = max(4, height - len(header) - 1)
+			sum(1 for item in state["items"] if item["kind"] == "action"),
+			state.get("pane", "left")), width=width, cap=cap).splitlines()
+	for offset, line in enumerate(header):
+		_blit(canvas, 0, offset, line, width)
+	body_y = len(header)
+	body_height = max(3, height - body_y - 1)
 
 	left_width = min(LEFT_MAX, max(LEFT_MIN, width // 3))
-	right_width = max(10, width - left_width - 3)
-	list_height = max(3, body_height - 4)
-	left = _left(state, list_height, left_width, cap)
-	right = _detail(state, right_width, cap)
-	bar = tui.table.glyphs_for(cap)["v"] if cap.unicode else "|"
-	separator = tui.style(" " + bar + " ", fg="border-fg", cap=cap)
+	right_width = max(10, width - left_width - 1)
+	state["left_width"] = left_width
+	state["right_width"] = right_width
+	state["cap"] = cap
 
-	lines = list(header)
-	for row in range(body_height):
-		left_line = left[row] if row < len(left) else ""
-		right_line = right[row] if row < len(right) else ""
-		lines.append(tui.pad(left_line, left_width) + separator + right_line)
-	lines.append(footer)
-	stream.write("\n".join(lines))
-	stream.flush()
+	lines, owners = _left_lines(state, left_width, cap)
+	positions = [row for row, owner in enumerate(owners)
+				 if owner == state["focus"]]
+	offset = state.get("offset", 0)
+	if positions:
+		if positions[0] < offset:
+			offset = positions[0]
+		elif positions[0] >= offset + body_height:
+			offset = positions[0] - body_height + 1
+	offset = max(0, min(offset, max(0, len(lines) - body_height)))
+	state["offset"] = offset
+	state["left_hits"] = {}
+	for row, line in enumerate(lines[offset:offset + body_height]):
+		_blit(canvas, 0, body_y + row, line, left_width)
+		owner = owners[offset + row] if offset + row < len(owners) else None
+		if owner is not None:
+			state["left_hits"][body_y + row] = owner
+
+	_paint_right(canvas, state, left_width + 1, body_y, right_width,
+				 body_height, cap)
+	footer = tui.fill(FOOTER, width, bg="header-bg", fg="header-fg", cap=cap)
+	_blit(canvas, 0, height - 1, footer, width)
+	canvas.render()
+
+
+def _paint_right(canvas, state, x, y, width, height, cap):
+	"""The right pane: detail, history, help, options or the args screen."""
+	state["right_hits"] = {}
+	state["right_widgets"] = []
+	item = state["items"][state["focus"]]
+	active = state.get("pane", "left") == "right"
+	if state.get("help"):
+		title = "HELP: " + item["label"]
+		rows = [{"line": line} for line in _help_rows(item, state, width, cap)]
+		_paint_panel(canvas, x, y, width, height, title, rows, state, cap,
+					 active=active)
+		return
+	mode = state.get("mode", "browse")
+	if mode == "options":
+		rows = _options_rows_body(state, width, cap)
+		widgets = _paint_panel(canvas, x, y, width, height, "OPTIONS", rows,
+							   state, cap, active=active)
+		state["right_widgets"] = widgets
+		return
+	if mode == "history":
+		rows = _history_rows(state, width, cap)
+		panel = tui.panel("HISTORY", rows, width=width, cap=cap,
+						  active=active).splitlines()
+		for offset, line in enumerate(panel[:height]):
+			_blit(canvas, x, y + offset, line, width)
+		for index, offset in enumerate(range(1, min(len(rows), height - 1) + 1)):
+			state["right_hits"][y + offset] = index
+		return
+	if mode == "args" and item["kind"] in ("script", "action"):
+		rows = _args_rows_body(state, width, cap)
+		widgets = _paint_panel(canvas, x, y, width, height,
+							   "ARGS: " + item["label"], rows, state, cap,
+							   active=active)
+		state["right_widgets"] = widgets
+		return
+	rows = [{"line": line} for line in _browse_rows(item, width, cap)]
+	_paint_panel(canvas, x, y, width, height, item["label"], rows, state, cap,
+				 active=active)
+
+
+# --------------------------------------------------------------------------- #
+# Input
+# --------------------------------------------------------------------------- #
+
+def _ensure(state):
+	"""Fill in the fields a hand-built state (tests) may omit."""
+	state.setdefault("pane", "left")
+	state.setdefault("saved", None)
+	state.setdefault("help", False)
+	state.setdefault("help_scroll", 0)
+	state.setdefault("history", history())
+	state.setdefault("history_focus", 0)
+	state.setdefault("args", None)
+	state.setdefault("options", None)
+	state.setdefault("offset", 0)
+	state.setdefault("left_hits", {})
+	state.setdefault("right_hits", {})
+	state.setdefault("right_widgets", [])
 
 
 def _move(state, delta):
 	count = len(state["items"])
 	state["focus"] = (state["focus"] + delta) % count
+	state["args"] = None
+
+
+def _move_history(rows, state):
+	"""Rows the right pane may move through: history entries or args."""
+	if not rows:
+		return
+	state["history_focus"] = (state["history_focus"] + rows) % len(
+		state["history"])
 
 
 def _activate(state):
 	item = state["items"][state["focus"]]
 	kind = item["kind"]
 	if kind in ("script", "action"):
-		return ("run", kind, item["id"])
+		state["mode"] = "args"
+		state["pane"] = "right"
+		state["args"] = None
+		return None
 	if kind == "history":
 		state["mode"] = "history"
+		state["pane"] = "right"
 		state["history_focus"] = 0
 		state["history"] = history()
 		return None
 	if kind == "options":
 		state["mode"] = "options"
-		state["option"] = 0
+		state["pane"] = "right"
+		state["options"] = None
 		return None
 	return "quit"
 
 
-def _cycle_option(state):
-	_, section, key, values = OPTIONS[state["option"]]
-	current = config.get(section, key, "auto")
-	index = values.index(current) if current in values else 0
-	state["saved"] = config.set(section, key,
-								values[(index + 1) % len(values)])
-	return state["saved"]
+def _back(state):
+	"""ESC: leave the right pane first, then the launcher."""
+	if state.get("pane") == "right":
+		state["pane"] = "left"
+		state["mode"] = "browse"
+		state["args"] = None
+		state["options"] = None
+		return None
+	return "quit"
+
+
+def _leave_pane(state):
+	"""LEFT: back out of the right pane, never quit (issue #72)."""
+	if state.get("pane") == "right":
+		state["pane"] = "left"
+		state["mode"] = "browse"
+		state["args"] = None
+		state["options"] = None
+	return None
+
+
+def _cycle_text(row, token):
+	"""Feed one token to a TextField, beginning the edit on the first key."""
+	widget = row["widget"]
+	if not widget.editing and len(token) == 1 and token.isprintable():
+		widget.begin()
+		widget.value = ""
+		widget.cursor = 0
+	return widget.key(token)
+
+
+def _options_key(state, key):
+	options = _options_rows(state, state.get("right_width", 60),
+							state.get("cap") or tui.detect())
+	rows = options["rows"]
+	if options.get("editing"):
+		row = rows[options["focus"]]
+		row["widget"].key(key)
+		if key in ("enter", "esc"):
+			options["editing"] = False
+		return None
+	if key in ("up", "down"):
+		step = -1 if key == "up" else 1
+		options["focus"] = (options["focus"] + step) % len(rows)
+		return None
+	if key in ("tab", "shift-tab"):
+		step = 1 if key == "tab" else -1
+		options["focus"] = (options["focus"] + step) % len(rows)
+		return None
+	row = rows[options["focus"]]
+	kind = row["kind"]
+	if key == "esc":
+		_options_reset(state)
+		state["pane"] = "left"
+		state["mode"] = "browse"
+		return None
+	if kind == "select" and key == "left":
+		row["widget"].cycle(-1)
+		return None
+	if kind != "select" and key in ("esc", "left"):
+		_options_reset(state)
+		state["pane"] = "left"
+		state["mode"] = "browse"
+		return None
+	if kind == "button":
+		if key in ("enter", "space"):
+			return _options_press(state, row)
+		return None
+	if kind == "text":
+		if key in ("enter", "space"):
+			row["widget"].begin()
+			options["editing"] = True
+			return None
+		_cycle_text(row, key)
+		return None
+	if key in ("enter", "space", "right"):
+		row["widget"].key(key)
+	return None
+
+
+def _options_press(state, row):
+	"""Run the Save/Revert/Cancel button action."""
+	if row["key"] == "save":
+		_options_save(state)
+	elif row["key"] == "revert":
+		_options_reset(state)
+		state["saved"] = None
+	else:
+		_options_reset(state)
+		state["saved"] = None
+		state["pane"] = "left"
+		state["mode"] = "browse"
+	return None
+
+
+def _args_key(state, key):
+	panel = _args_panel(state, state.get("right_width", 60),
+						state.get("cap") or tui.detect())
+	rows = panel["rows"]
+	if panel.get("editing"):
+		entry = rows[panel["focus"]]
+		entry["field"].key(key)
+		if key in ("enter", "esc"):
+			panel["editing"] = False
+		return None
+	if key in ("up", "down"):
+		step = -1 if key == "up" else 1
+		panel["focus"] = (panel["focus"] + step) % (len(rows) + 1)
+		return None
+	if key == "tab":
+		if rows and panel["focus"] < len(rows):
+			rows[panel["focus"]]["field"].begin()
+			panel["editing"] = True
+		return None
+	if key in ("esc", "left"):
+		return _back(state) if key == "esc" else _leave_pane(state)
+	if key in ("enter", "space", "right") and rows \
+			and panel["focus"] < len(rows):
+		rows[panel["focus"]]["check"].toggle()
+		return None
+	if key in ("enter", "space", "right"):
+		return ("run", state["items"][state["focus"]]["kind"],
+				state["items"][state["focus"]]["id"])
+	return None
+
+
+def _history_key(state, key):
+	entries = state["history"]
+	if key in ("up", "down") and entries:
+		state["history_focus"] = (
+			(state["history_focus"] + (1 if key == "down" else -1))
+			% len(entries))
+		return None
+	if key in ("enter", "space", "right") and entries:
+		kind, name = _split_token(entries[state["history_focus"]])
+		if kind in ("script", "action"):
+			return ("run", kind, name)
+		return None
+	if key in ("esc", "left"):
+		return _back(state) if key == "esc" else _leave_pane(state)
+	if key == "q":
+		return "quit"
+	return None
+
+
+def _browse_key(state, key):
+	pane = state.get("pane", "left")
+	if key in ("up", "down"):
+		if pane == "left":
+			_move(state, 1 if key == "down" else -1)
+		elif state.get("mode") == "history" and state["history"]:
+			_move_history(state, 1 if key == "down" else -1)
+		return None
+	if key == "home":
+		if pane == "left":
+			state["focus"] = 0
+		return None
+	if key == "end":
+		if pane == "left":
+			state["focus"] = len(state["items"]) - 1
+		return None
+	if key in ("tab", "shift-tab"):
+		state["pane"] = "right" if pane == "left" else "left"
+		if state["pane"] == "left":
+			state["mode"] = "browse"
+			state["args"] = None
+		else:
+			_activate(state) if state["items"][state["focus"]]["kind"] in (
+				"script", "action", "history", "options") else None
+		return None
+	if key in ("enter", "space"):
+		return _activate(state) if pane == "left" else None
+	if key == "right":
+		state["pane"] = "right"
+		if state["items"][state["focus"]]["kind"] in (
+				"script", "action", "history", "options"):
+			_activate(state)
+		return None
+	if key == "left":
+		return _leave_pane(state)
+	if key == "esc":
+		return _back(state)
+	if key == "q":
+		return "quit"
+	if key == "h":
+		state["help"] = True
+		state["help_scroll"] = 0
+		return None
+	if key == "e" and pane == "left":
+		path = state["items"][state["focus"]]["path"]
+		if path:
+			return ("edit", path)
+	return None
 
 
 def handle(state, key):
 	"""Apply one key token; returns a run/edit tuple, `quit`, or None."""
+	_ensure(state)
 	if key == "ctrl-c":
 		return "quit"
-	if state["help"]:
+	event = tui.mouse.parse_token(key)
+	if event:
+		return _mouse(state, event)
+	if key == "ctrl-e":
+		return ("edit", state["items"][state["focus"]]["path"]) \
+			if state["items"][state["focus"]]["path"] else None
+	if state.get("help"):
 		if key in ("up", "down", "pageup", "pagedown", "home", "end"):
 			step = {"up": -1, "down": 1, "pageup": -10, "pagedown": 10}
 			if key in ("home", "end"):
@@ -397,59 +956,106 @@ def handle(state, key):
 			state["help"] = False
 		return None
 
-	mode = state["mode"]
+	mode = state.get("mode", "browse")
 	if mode == "options":
-		if key in ("up", "down"):
-			state["option"] = ((state["option"] + (1 if key == "down" else -1))
-							   % len(OPTIONS))
-			return None
-		if key in ("enter", "space", "right"):
-			_cycle_option(state)
-			return None
-		if key in ("esc", "left"):
-			state["mode"] = "browse"
-		return None
-
+		return _options_key(state, key)
+	if mode == "args":
+		return _args_key(state, key)
 	if mode == "history":
-		entries = state["history"]
-		if key in ("up", "down") and entries:
-			state["history_focus"] = (
-				(state["history_focus"] + (1 if key == "down" else -1))
-				% len(entries))
-			return None
-		if key in ("enter", "space", "right") and entries:
-			kind, name = _split_token(
-				entries[state["history_focus"]])
-			if kind in ("script", "action"):
-				return ("run", kind, name)
-			return None
-		if key in ("esc", "left"):
-			state["mode"] = "browse"
-		return None
+		return _history_key(state, key)
+	return _browse_key(state, key)
 
-	# browse
-	if key in ("up", "down"):
-		_move(state, 1 if key == "down" else -1)
+
+def _mouse(state, event):
+	"""Mouse press/wheel: select and activate left rows, drive right widgets."""
+	kind, x, y = event[0], event[1], event[2]
+	if kind in ("wheel-up", "wheel-down"):
+		step = -1 if kind == "wheel-up" else 1
+		if x < state.get("left_width", 0):
+			_move(state, step)
+		elif state.get("help"):
+			state["help_scroll"] = max(0, state["help_scroll"] + step * 3)
+		elif state.get("mode") == "history":
+			_move_history(state, step)
+		elif state.get("mode") == "options":
+			options = state.get("options")
+			if options:
+				options["focus"] = (options["focus"] + step) % len(
+					options["rows"])
 		return None
-	if key == "home":
-		state["focus"] = 0
+	if kind not in ("press", "double"):
 		return None
-	if key == "end":
-		state["focus"] = len(state["items"]) - 1
-		return None
-	if key in ("enter", "space", "right"):
+	if x < state.get("left_width", 0):
+		owner = state.get("left_hits", {}).get(y)
+		if owner is None:
+			return None
+		state["focus"] = owner
+		state["pane"] = "left"
 		return _activate(state)
-	if key in ("esc", "left"):
-		return "quit"
-	if key == "h":
-		state["help"] = True
-		state["help_scroll"] = 0
-		return None
-	if key == "e":
-		path = state["items"][state["focus"]]["path"]
-		if path:
-			return ("edit", path)
+	for widget, row in state.get("right_widgets", []):
+		if widget.hit_test(x, y):
+			return _right_widget(state, row, widget, x, y)
+	hit = state.get("right_hits", {}).get(y)
+	if hit is not None and state.get("mode") == "history":
+		state["history_focus"] = hit
+		state["pane"] = "right"
+		kind_name, name = _split_token(state["history"][hit])
+		if kind_name in ("script", "action"):
+			return ("run", kind_name, name)
 	return None
+
+
+def _right_widget(state, row, widget, x, y):
+	"""Click on a right-pane widget: focus its row, then press it."""
+	mode = state.get("mode")
+	if mode == "options":
+		options = state.get("options") or {}
+		control = row.get("control")
+		if control is None:
+			return None
+		try:
+			options["focus"] = options["rows"].index(control)
+		except ValueError:
+			pass
+		if control["kind"] == "text":
+			widget.begin()
+			options["editing"] = True
+		elif control["kind"] == "button":
+			return _options_press(state, control)
+		else:
+			widget.key("enter")
+		return None
+	if mode == "args":
+		panel = state.get("args") or {}
+		control = row.get("control")
+		if control is None:
+			panel["focus"] = len(panel.get("rows", []))
+			return _args_key(state, "enter")
+		try:
+			panel["focus"] = panel["rows"].index(control)
+		except ValueError:
+			pass
+		if widget is control["field"]:
+			widget.begin()
+			panel["editing"] = True
+		else:
+			control["check"].toggle()
+		return None
+	return None
+
+
+def _print_history(cap):
+	"""Print the stored command history on exit when the option asks for it."""
+	if not _flag("print_history", False):
+		return
+	entries = history()
+	if not entries:
+		return
+	print(tui.status("info", "Command history", cap=cap))
+	for token in entries:
+		kind, name = _split_token(token)
+		print("  catro-scripts " + (name if kind == "script"
+									else ". " + name))
 
 
 def fullscreen(records, actions, cap=None):
@@ -460,19 +1066,23 @@ def fullscreen(records, actions, cap=None):
 		"focus": 0,
 		"offset": 0,
 		"mode": "browse",
-		"option": 0,
+		"pane": "left",
 		"history": history(),
 		"history_focus": 0,
 		"help": False,
 		"help_scroll": 0,
 		"saved": None,
+		"args": None,
+		"options": None,
 	}
 	result = None
-	with tui.Screen() as screen, tui.keys.raw_mode():
+	with tui.Screen() as screen, tui.keys.raw_mode(), \
+			tui.mouse.reporting(screen.stream):
 		while True:
 			draw(screen, state, cap)
 			result = handle(state, tui.keys.read_key())
 			if result == "quit":
+				_print_history(cap)
 				return None
 			if isinstance(result, tuple):
 				break
@@ -480,4 +1090,5 @@ def fullscreen(records, actions, cap=None):
 	if result[0] == "run" and not remember(result[1], result[2]):
 		sys.stderr.write(tui.status(
 			"warn", "Could not save history to " + str(config.path())) + "\n")
+	_print_history(cap)
 	return result

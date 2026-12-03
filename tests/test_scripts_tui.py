@@ -464,18 +464,24 @@ class LauncherViewTest(unittest.TestCase):
 				"history": [], "history_focus": 0, "help": False,
 				"help_scroll": 0, "saved": None}
 
-	def test_movement_wraps_and_enter_returns_the_run_tuple(self):
+	def test_movement_wraps_and_enter_opens_then_runs(self):
 		state = self.state()
 		self.views.handle(state, "up")
 		self.assertEqual(state["items"][state["focus"]]["kind"], "exit")
 		self.views.handle(state, "down")
 		self.assertEqual(state["items"][state["focus"]]["id"], "count")
+		self.assertIsNone(self.views.handle(state, "enter"))
+		self.assertEqual(state["mode"], "args")
+		self.assertEqual(state["pane"], "right")
+		self.views.handle(state, "esc")
+		self.assertEqual(state["pane"], "left")
+		self.views.handle(state, "down")
+		self.views.handle(state, "down")
+		self.assertIsNone(self.views.handle(state, "space"))
+		self.assertEqual(state["mode"], "args")
 		self.assertEqual(self.views.handle(state, "enter"),
-						 ("run", "script", "count"))
-		self.views.handle(state, "down")
-		self.views.handle(state, "down")
-		self.assertEqual(self.views.handle(state, "space"),
 						 ("run", "action", "clear"))
+		self.views.handle(state, "esc")
 		self.assertEqual(self.views.handle(state, "esc"), "quit")
 
 	def test_edit_returns_the_focused_file(self):
@@ -509,7 +515,9 @@ class LauncherViewTest(unittest.TestCase):
 		state = self.state()
 		state["focus"] = [item["kind"] for item in state["items"]].index(
 			"options")
-		state["mode"] = "options"
+		self.views.handle(state, "enter")
+		for _ in range(7):  # walk the theme/check/editor rows to Save
+			self.views.handle(state, "down")
 		tui.config.CONFIG_FILE = self.folder  # a directory: writes raise OSError
 		self.views.handle(state, "enter")
 		screen = self.Screen()
