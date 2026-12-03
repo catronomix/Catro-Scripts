@@ -22,8 +22,9 @@ Keys:
 
 Options and history panes read and write `config.ini` through `tui.config`;
 the options Theme control writes `theme.ini` through `tui.theme_engine`.
-Returning `None` means "leave with status 0"; a `("run", kind, id)` tuple is the
-selection the launcher hands to `program.dispatch`.
+Returning `None` means "leave with status 0"; a `("run", kind, id, argv)` tuple
+is the selection the launcher hands to `program.dispatch`, carrying the argv the
+args screen's checks and fields describe.
 """
 
 import os
@@ -54,8 +55,6 @@ LOOKS = ("soft", "light", "dark")
 
 # `[tui]` settings the options pane persists; (default) is the shipped value.
 OPTION_DEFAULTS = {
-	"inline_terminal": "1",
-	"tui_terminal": "1",
 	"print_history": "0",
 	"editor": "",
 	"save_history": "1",
@@ -337,16 +336,6 @@ def _options_rows(state, width, cap):
 		options["rows"] = [
 			{"kind": "select", "key": "theme", "label": "Theme",
 			 "widget": tui.SelectField(0, 0, LOOKS, index=index, cap=cap)},
-			{"kind": "check", "key": "inline_terminal",
-			 "label": "Inline scripts embedded terminal",
-			 "widget": tui.CheckField(
-				 0, 0, "Inline scripts embedded terminal",
-				 _flag("inline_terminal", True), cap=cap)},
-			{"kind": "check", "key": "tui_terminal",
-			 "label": "TUI scripts embedded terminal",
-			 "widget": tui.CheckField(
-				 0, 0, "TUI scripts embedded terminal",
-				 _flag("tui_terminal", True), cap=cap)},
 			{"kind": "check", "key": "print_history",
 			 "label": "Print command history on close",
 			 "widget": tui.CheckField(
@@ -478,6 +467,22 @@ def _args_panel(state, width, cap):
 	return panel
 
 
+def _args_argv(panel):
+	"""The argv the checked rows describe; field text follows its flag.
+
+	A checked row contributes its token, or the field's words when the field
+	holds text (so a flag row can carry its value and a placeholder row can
+	carry the path). Unchecked rows contribute nothing.
+	"""
+	argv = []
+	for entry in panel["rows"]:
+		if not entry["check"].value:
+			continue
+		value = entry["field"].value.strip()
+		argv.extend(shlex.split(value) if value else [entry["name"]])
+	return argv
+
+
 def _args_rows_body(state, width, cap):
 	item = state["items"][state["focus"]]
 	panel = _args_panel(state, state.get("right_width", 60), cap)
@@ -511,10 +516,9 @@ def _args_rows_body(state, width, cap):
 						(entry["field"], 2 + entry["check"].width + 1)],
 			"focused": focused, "control": entry})
 	command = "catro-scripts " + item["id"]
-	checked = [entry["name"] for entry in panel["rows"]
-			   if entry["check"].value]
-	if checked:
-		command += " " + " ".join(checked)
+	argv = _args_argv(panel)
+	if argv:
+		command += " " + " ".join(shlex.quote(token) for token in argv)
 	rows.append({"line": "", "widgets": [], "focused": False,
 				 "control": None})
 	rows.append({"line": _ink("COMMAND", cap, fg="header-fg", bold=True),
@@ -576,13 +580,7 @@ def _paint_panel(canvas, x, y, width, height, title, rows, state, cap,
 
 def _background(canvas, cap):
 	"""One paired fg/bg ground for the whole page (issue #68)."""
-	colour = tui.palette.prefix(fg="fg", bg="bg", cap=cap) or None
-	for row in canvas._buffer:  # noqa: SLF001 - the canvas owns its grid
-		for column in range(canvas.width):
-			row[column] = " "
-	for line in canvas._colors:  # noqa: SLF001
-		for column in range(canvas.width):
-			line[column] = colour
+	canvas.fill(tui.palette.prefix(fg="fg", bg="bg", cap=cap) or None)
 
 
 def draw(screen, state, cap):
@@ -859,7 +857,7 @@ def _args_key(state, key):
 		return None
 	if key in ("enter", "space", "right"):
 		return ("run", state["items"][state["focus"]]["kind"],
-				state["items"][state["focus"]]["id"])
+				state["items"][state["focus"]]["id"], _args_argv(panel))
 	return None
 
 
@@ -873,7 +871,7 @@ def _history_key(state, key):
 	if key in ("enter", "space", "right") and entries:
 		kind, name = _split_token(entries[state["history_focus"]])
 		if kind in ("script", "action"):
-			return ("run", kind, name)
+			return ("run", kind, name, [])
 		return None
 	if key in ("esc", "left"):
 		return _back(state) if key == "esc" else _leave_pane(state)
@@ -1001,7 +999,7 @@ def _mouse(state, event):
 		state["pane"] = "right"
 		kind_name, name = _split_token(state["history"][hit])
 		if kind_name in ("script", "action"):
-			return ("run", kind_name, name)
+			return ("run", kind_name, name, [])
 	return None
 
 

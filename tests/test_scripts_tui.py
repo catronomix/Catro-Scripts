@@ -464,6 +464,10 @@ class LauncherViewTest(unittest.TestCase):
 				"history": [], "history_focus": 0, "help": False,
 				"help_scroll": 0, "saved": None}
 
+	def cap(self):
+		return tui.Capabilities(level="16", unicode=True, width=80,
+							   isatty=True, plain=False, reason="test")
+
 	def test_movement_wraps_and_enter_opens_then_runs(self):
 		state = self.state()
 		self.views.handle(state, "up")
@@ -480,9 +484,25 @@ class LauncherViewTest(unittest.TestCase):
 		self.assertIsNone(self.views.handle(state, "space"))
 		self.assertEqual(state["mode"], "args")
 		self.assertEqual(self.views.handle(state, "enter"),
-						 ("run", "action", "clear"))
+						 ("run", "action", "clear", []))
 		self.views.handle(state, "esc")
 		self.assertEqual(self.views.handle(state, "esc"), "quit")
+
+	def test_args_screen_passes_checks_and_field_values_as_argv(self):
+		state = self.state()
+		state["items"].insert(0, {
+			"kind": "script", "id": "tool", "label": "TOOL", "description": "",
+			"path": "", "doc": "", "usage": [], "args": ["--verbose", "file"]})
+		state["focus"] = 0
+		self.views.handle(state, "enter")
+		self.views.draw(self.Screen(), state, self.cap())
+		rows = state["args"]["rows"]
+		rows[0]["check"].toggle()
+		rows[1]["check"].toggle()
+		rows[1]["field"].value = "a b"
+		state["args"]["focus"] = len(rows)  # the Run button row
+		self.assertEqual(self.views.handle(state, "enter"),
+						 ("run", "script", "tool", ["--verbose", "a", "b"]))
 
 	def test_edit_returns_the_focused_file(self):
 		state = self.state()
@@ -516,7 +536,9 @@ class LauncherViewTest(unittest.TestCase):
 		state["focus"] = [item["kind"] for item in state["items"]].index(
 			"options")
 		self.views.handle(state, "enter")
-		for _ in range(7):  # walk the theme/check/editor rows to Save
+		self.views.draw(self.Screen(), state, self.cap())
+		keys = [row["key"] for row in state["options"]["rows"]]
+		for _ in range(keys.index("save")):  # walk down to the Save button
 			self.views.handle(state, "down")
 		tui.config.CONFIG_FILE = self.folder  # a directory: writes raise OSError
 		self.views.handle(state, "enter")
@@ -553,7 +575,7 @@ class LauncherReloadTest(unittest.TestCase):
 								  return_value={}) as loads, \
 				mock.patch.object(launcher.views_tui, "fullscreen",
 								  side_effect=[("edit", "file.py"),
-											   ("run", "script", "count")]), \
+											   ("run", "script", "count", [])]), \
 				mock.patch.object(launcher.views_tui, "edit_file"), \
 				mock.patch.object(launcher.dispatch, "run",
 								  return_value=0) as run:
