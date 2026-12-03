@@ -80,6 +80,7 @@ if [ ! -f "$FULL_PATH" ]; then
     WANT="$(printf '%s' "$SCRIPT_NAME" | tr '[:upper:]' '[:lower:]')"
     HITS=0
     MATCH=""
+    MATCHED_BASE=""
     MATCHES=""
     for CANDIDATE in "$SCRIPT_DIR"/scripts/*/__main__.py; do
         [ -f "$CANDIDATE" ] || continue
@@ -88,6 +89,7 @@ if [ ! -f "$FULL_PATH" ]; then
         if [ "$(printf '%s' "$BASE" | tr '[:upper:]' '[:lower:]')" = "$WANT" ]; then
             HITS=$((HITS + 1))
             MATCH="$CANDIDATE"
+            MATCHED_BASE="$BASE"
             MATCHES="$MATCHES $BASE"
         fi
     done
@@ -95,7 +97,7 @@ if [ ! -f "$FULL_PATH" ]; then
     if [ "$HITS" -eq 1 ]; then
         # One case variant: run it, but say so on stderr so a script that
         # breaks under Linux's case rules is easy to spot.
-        echo "note: \"$SCRIPT_NAME\" matched \"${BASE}\"" >&2
+        echo "note: \"$SCRIPT_NAME\" matched \"$MATCHED_BASE\"" >&2
         FULL_PATH="$MATCH"
     elif [ "$HITS" -gt 1 ]; then
         echo -e "${C_RED}Error: \"$SCRIPT_NAME\" matches more than one script:$MATCHES${C_RESET}" >&2
@@ -104,7 +106,7 @@ if [ ! -f "$FULL_PATH" ]; then
         echo -e "${C_RED}Error: Script \"$SCRIPT_NAME.py\" not found in $SCRIPT_DIR${C_RESET}"
         exit 1
     fi
-    unset WANT HITS MATCH MATCHES CANDIDATE PKG BASE
+    unset WANT HITS MATCH MATCHED_BASE MATCHES CANDIDATE PKG BASE
 fi
 
 # Shift the arguments so we can pass the rest to python

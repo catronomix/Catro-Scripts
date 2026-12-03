@@ -166,12 +166,16 @@ class CaseInsensitiveLookupTest(unittest.TestCase):
 		with tempfile.TemporaryDirectory() as td:
 			target = Path(td)
 			shutil.copy2(str(WRAPPER), str(target / "catro-scripts.sh"))
-			alpha = target / "Alpha.py"
-			alpha.write_text("print('Alpha')\n", encoding="utf-8")
-			lower = target / "alpha.py"
-			if lower.exists() and os.path.samefile(str(alpha), str(lower)):
+			# The wrapper resolves `scripts/<name>/__main__.py`, so the two
+			# case variants live in sibling packages, not at the root.
+			upper = target / "scripts" / "Alpha" / "__main__.py"
+			lower = target / "scripts" / "alpha" / "__main__.py"
+			for path, body in ((upper, "print('Alpha')\n"),
+							   (lower, "print('alpha')\n")):
+				path.parent.mkdir(parents=True, exist_ok=True)
+				path.write_text(body, encoding="utf-8")
+			if upper.exists() and os.path.samefile(str(upper), str(lower)):
 				self.skipTest("case-insensitive volume: cannot create two variants")
-			lower.write_text("print('alpha')\n", encoding="utf-8")
 			proc = run([bash(), str(target / "catro-scripts.sh"), "ALPHA"],
 					   cwd=target)
 			both = text(proc.stdout) + text(proc.stderr)
@@ -180,8 +184,8 @@ class CaseInsensitiveLookupTest(unittest.TestCase):
 								 proc.returncode, both))
 			self.assertIn("more than one script", both,
 						  "no ambiguity error:\n" + both)
-			self.assertIn("Alpha.py", both, "candidate list is incomplete:\n" + both)
-			self.assertIn("alpha.py", both, "candidate list is incomplete:\n" + both)
+			self.assertIn("Alpha", both, "candidate list is incomplete:\n" + both)
+			self.assertIn("alpha", both, "candidate list is incomplete:\n" + both)
 
 
 if __name__ == "__main__":
