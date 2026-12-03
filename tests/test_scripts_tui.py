@@ -101,7 +101,7 @@ class NoPrivateAnsiTest(unittest.TestCase):
 	# keeps a private escape sequence from creeping back in.
 	MIGRATED = (
 				"program/__main__.py", "program/views_list.py",
-				"program/views_help.py",
+				"program/views_help.py", "program/views_tui.py",
 				"scripts/action/__main__.py", "scripts/count/__main__.py",
 				"scripts/oc/__main__.py", "scripts/oc_volta/__main__.py",
 				"scripts/sanitize/__main__.py",
@@ -196,7 +196,8 @@ class ThemedOutputTest(unittest.TestCase):
 				   "scripts/help/__main__.py")
 
 	# Program plumbing, not a command page: no user-facing output of its own.
-	PROGRAM_INTERNALS = ("program/__init__.py", "program/dispatch.py")
+	PROGRAM_INTERNALS = ("program/__init__.py", "program/dispatch.py",
+						 "program/__main__.py")
 
 	# Full-screen engines: they own the whole screen (curses, the alternate
 	# screen or the plugin canvas) and paint their frame from the palette, so
@@ -267,6 +268,7 @@ class ThemedOutputTest(unittest.TestCase):
 			if name not in self.PENDING_THEMING
 			and name not in self.SCREEN_RENDERERS
 			and name not in self.DELEGATES
+			and name not in self.PROGRAM_INTERNALS
 			and not self.uses_chrome(name)
 		]
 		self.assertEqual(

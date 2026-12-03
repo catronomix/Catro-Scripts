@@ -18,6 +18,12 @@ catro-scripts <script> [arguments]    # Windows
 catro-scripts <script> [arguments]    # Linux / macOS
 ```
 
+The fullscreen launcher keeps a script/action column on the left and the
+focused item's description, usage and command line on the right. `UP`/`DOWN`
+move, `ENTER`/`SPACE`/`RIGHT` run, `H` shows the help page, `E` opens the
+backing file in `$VISUAL`/`$EDITOR`, and `ESC` leaves. The `HISTORY` and
+`OPTIONS` rows persist to the gitignored `config.ini`.
+
 ### Layout
 
 - `catro-scripts.bat`, `catro-scripts.sh`, `cs` and `list.py` are the only
