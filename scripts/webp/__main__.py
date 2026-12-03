@@ -335,14 +335,16 @@ def encode_command(listing, args, duration, width, height, destination):
 	"""Build the second pass: encode the concat list as an animated WebP.
 
 	`-r` before the input pins the source frame rate to the requested frame
-	duration and `-fps_mode vfr` keeps it, otherwise ffmpeg snaps every frame
-	to 25 fps and 100 ms becomes 120 ms. `-loop` and `-f webp` are muxer
-	options, so they must sit with the output.
+	duration and `-vsync vfr` keeps it, otherwise ffmpeg snaps every frame
+	to 25 fps and 100 ms becomes 120 ms. `-vsync` is used instead of its
+	successor `-fps_mode` because hosts still carry older ffmpeg builds
+	(4.2 and earlier) that only know `-vsync`; new builds accept it too.
+	`-loop` and `-f webp` are muxer options, so they must sit with the output.
 	"""
 	command = [FFMPEG_BIN, "-y", "-loglevel", "error", "-nostdin",
 			   "-r", "1000/{}".format(duration),
 			   "-f", "concat", "-safe", "0", "-i", listing,
-			   "-fps_mode", "vfr"]
+			   "-vsync", "vfr"]
 	if args.opaque is not None:
 		command += ["-filter_complex",
 					opaque_filter(width, height, args.opaque),
@@ -355,9 +357,10 @@ def encode_command(listing, args, duration, width, height, destination):
 def video_encode_command(source, args, fps, destination):
 	"""Build the one-pass video encode.
 
-	Without --fps the source timing is passed through unchanged (`-fps_mode
-	vfr` keeps the original frame intervals instead of snapping them to a
-	guessed constant rate). With --fps the `fps` filter resamples to that rate;
+	Without --fps the source timing is passed through unchanged (`-vsync vfr`
+	keeps the original frame intervals instead of snapping them to a guessed
+	constant rate; `-vsync` rather than `-fps_mode` for older ffmpeg builds,
+	see encode_command). With --fps the `fps` filter resamples to that rate;
 	`-r` is avoided because it duplicates frames at the tail.
 	"""
 	command = [FFMPEG_BIN, "-y", "-loglevel", "error", "-nostdin",
@@ -370,7 +373,7 @@ def video_encode_command(source, args, fps, destination):
 		if chain:
 			command += ["-vf", chain]
 	if fps is None:
-		command += ["-fps_mode", "vfr"]
+		command += ["-vsync", "vfr"]
 	return command + encoder_options(args) + [destination]
 
 
