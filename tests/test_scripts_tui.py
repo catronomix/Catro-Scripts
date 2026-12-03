@@ -504,6 +504,36 @@ class LauncherViewTest(unittest.TestCase):
 		self.assertEqual(self.views.handle(state, "enter"),
 						 ("run", "script", "tool", ["--verbose", "a", "b"]))
 
+	def test_args_screen_survives_an_unbalanced_quote(self):
+		state = self.state()
+		state["items"].insert(0, {
+			"kind": "script", "id": "tool", "label": "TOOL", "description": "",
+			"path": "", "doc": "", "usage": [], "args": ["file"]})
+		state["focus"] = 0
+		self.views.handle(state, "enter")
+		self.views.draw(self.Screen(), state, self.cap())
+		rows = state["args"]["rows"]
+		rows[0]["check"].toggle()
+		rows[0]["field"].value = '"a b'
+		state["args"]["focus"] = len(rows)
+		self.assertEqual(self.views.handle(state, "enter"),
+						 ("run", "script", "tool", ['"a', "b"]))
+
+	def test_args_screen_keeps_windows_path_backslashes(self):
+		state = self.state()
+		state["items"].insert(0, {
+			"kind": "script", "id": "tool", "label": "TOOL", "description": "",
+			"path": "", "doc": "", "usage": [], "args": ["file"]})
+		state["focus"] = 0
+		self.views.handle(state, "enter")
+		self.views.draw(self.Screen(), state, self.cap())
+		rows = state["args"]["rows"]
+		rows[0]["check"].toggle()
+		rows[0]["field"].value = "D:\\Videos\\clip.mp4"
+		state["args"]["focus"] = len(rows)
+		self.assertEqual(self.views.handle(state, "enter"),
+						 ("run", "script", "tool", ["D:\\Videos\\clip.mp4"]))
+
 	def test_edit_returns_the_focused_file(self):
 		state = self.state()
 		result = self.views.handle(state, "e")

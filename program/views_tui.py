@@ -467,6 +467,26 @@ def _args_panel(state, width, cap):
 	return panel
 
 
+def _split_args(value):
+	"""Split field text into words without eating Windows path backslashes.
+
+	Non-POSIX shlex keeps `\\` literal and honours quotes as grouping, so a
+	path like `D:\\Videos\\clip.mp4` survives; the surrounding quotes are then
+	stripped. An unbalanced quote makes shlex raise, so the raw text is split
+	on whitespace instead of crashing the launcher.
+	"""
+	try:
+		words = shlex.split(value, posix=False)
+	except ValueError:
+		return value.split()
+	stripped = []
+	for word in words:
+		if len(word) > 1 and word[0] == word[-1] and word[0] in "\"'":
+			word = word[1:-1]
+		stripped.append(word)
+	return stripped
+
+
 def _args_argv(panel):
 	"""The argv the checked rows describe; field text follows its flag.
 
@@ -479,7 +499,7 @@ def _args_argv(panel):
 		if not entry["check"].value:
 			continue
 		value = entry["field"].value.strip()
-		argv.extend(shlex.split(value) if value else [entry["name"]])
+		argv.extend(_split_args(value) if value else [entry["name"]])
 	return argv
 
 
