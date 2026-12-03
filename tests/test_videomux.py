@@ -47,6 +47,11 @@ SILENT_VIDEO = {
 				 "sample_rate": "44100", "duration": "10.0"}],
 	"format": {"duration": "10.0"},
 }
+VP9_VIDEO = {
+	"streams": [{"codec_type": "video", "codec_name": "vp9",
+				 "duration": "10.0"}],
+	"format": {"duration": "10.0"},
+}
 
 
 class Done:
@@ -255,6 +260,31 @@ class RunTests(unittest.TestCase):
 		self.assertEqual(len(run.commands), 1)
 		self.assertIn("No space left on device", run.output)
 		self.assertIn("Failed: 0/1 output written", run.output)
+
+
+class WebmVideoTests(unittest.TestCase):
+	"""WebM cannot hold every video codec: transcode it instead of failing."""
+
+	def test_h264_into_webm_is_transcoded_to_vp9(self):
+		run = MuxRun(extra=["-o", "out.webm"])
+		self.assertEqual(run(), 0)
+		cmd = run.commands[0]
+		self.assertEqual(cmd[cmd.index("-c:v") + 1], "libvpx-vp9")
+		self.assertEqual(cmd[cmd.index("-c:a") + 1], "libopus")
+		self.assertTrue(cmd[-1].endswith("out.webm"))
+
+	def test_vp9_into_webm_keeps_the_stream_copy(self):
+		run = MuxRun(extra=["-o", "out.webm"])
+		self.assertEqual(run(probe=lambda path: VP9_VIDEO
+							 if path.endswith(".mp4") else AUDIO_DATA), 0)
+		self.assertEqual(run.commands[0][run.commands[0].index("-c:v") + 1],
+						 "copy")
+
+	def test_a_non_webm_container_still_copies(self):
+		run = MuxRun()
+		self.assertEqual(run(), 0)
+		self.assertEqual(run.commands[0][run.commands[0].index("-c:v") + 1],
+						 "copy")
 
 
 if __name__ == "__main__":

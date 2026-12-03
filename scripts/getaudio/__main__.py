@@ -238,12 +238,12 @@ def process_file(file_path, args, codec_settings, index=0, cap=None):
     cmd = [FFMPEG_BIN, '-i', file_path, '-vn']
     
     if codec_settings:
-        cmd += ['-acodec', codec_settings['codec'], '-ar', codec_settings['sample_rate']]
+        cmd += ['-c:a', codec_settings['codec'], '-ar', codec_settings['sample_rate']]
         if codec_settings['extra_args']:
             cmd += codec_settings['extra_args']
     else:
         # If we failed to probe but didn't choose a codec, we try to copy as a last resort
-        cmd += ['-acodec', 'copy']
+        cmd += ['-c:a', 'copy']
 
     cmd.append(out_path)
 
@@ -265,7 +265,7 @@ def process_file(file_path, args, codec_settings, index=0, cap=None):
                      cap=cap))
     out_path = os.path.splitext(out_path)[0] + ".m4a"
     out_path = get_unique_filename(out_path)
-    cmd = [FFMPEG_BIN, '-i', file_path, '-vn', '-acodec', 'aac', out_path]
+    cmd = [FFMPEG_BIN, '-i', file_path, '-vn', '-c:a', 'aac', out_path]
     try:
         subprocess.run(cmd, check=True, stderr=subprocess.PIPE, stdout=subprocess.PIPE)
         return True

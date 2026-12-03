@@ -34,7 +34,6 @@ import os
 import sys
 import argparse
 import subprocess
-import re
 
 import tui
 
@@ -42,7 +41,7 @@ import tui
 # without decord installed.
 VideoReader = None
 
-from utils.bins import get_bin_path
+from utils.bins import get_bin_path, filter_option
 
 FFMPEG_BIN = get_bin_path("ffmpeg")
 FFPROBE_BIN = get_bin_path("ffprobe")
@@ -53,18 +52,6 @@ def check_ffmpeg():
 		return True
 	except FileNotFoundError:
 		return False
-
-def get_ffmpeg_version():
-	"""Returns the FFmpeg version as a tuple of ints (major, minor)."""
-	try:
-		result = subprocess.run([FFMPEG_BIN, "-version"], capture_output=True, text=True)
-		first_line = result.stdout.split('\n')[0]
-		match = re.search(r'version (\d+)\.(\d+)', first_line)
-		if match:
-			return int(match.group(1)), int(match.group(2))
-	except:
-		pass
-	return 0, 0
 
 def has_audio(filename):
 	"""Checks if a file has an audio stream using ffprobe."""
@@ -128,10 +115,12 @@ def process_video(file_path, fade_in, fade_out, append_mode, codec, curve, suffi
 		start_fade_out = round(actual_duration - fade_out, 3)
 
 		if append_mode:
-			v_filter += f"tpad=start_duration={fade_in}:start_mode=clone:end_duration={fade_out}:end_mode=clone,"
+			# tpad pads after the last frame with `stop_*`; `end_*` never existed
+			# and made every -a run fail with "Option not found".
+			v_filter += f"tpad=start_duration={fade_in}:start_mode=clone:stop_duration={fade_out}:stop_mode=clone,"
 			if audio_present:
 				ms_in = int(fade_in * 1000)
-				a_filter += f"adelay={ms_in}|{ms_in},apad=add={fade_out},"
+				a_filter += f"adelay={ms_in}|{ms_in},apad=pad_dur={fade_out},"
 		
 		curve_opt = f":curve={curve}" if (supports_curve and curve != "tri") else ""
 		
@@ -199,8 +188,9 @@ def main():
 		print(f"Please install it using: {sys.executable} -m pip install decord")
 		sys.exit(1)
 
-	v_major, v_minor = get_ffmpeg_version()
-	supports_curve = (v_major > 4) or (v_major == 4 and v_minor >= 3)
+	# The `curve` option is not tied to a version: 4.3+ had it, 9.x dropped it
+	# from `fade` (while `afade` keeps it), so ask the build in front of us.
+	supports_curve = filter_option(FFMPEG_BIN, "fade", "curve")
 	
 	target = args.path if args.path else "."
 	files = []
