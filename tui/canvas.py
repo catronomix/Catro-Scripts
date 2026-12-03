@@ -72,6 +72,14 @@ class Canvas:
 		self._previous = None
 		self._previous_colors = None
 
+	def fill(self, color=None):
+		"""Blank every cell and paint one SGR state across the whole grid."""
+		blank = [" "] * self.width
+		row_colors = [color] * self.width
+		for y in range(self.height):
+			self._buffer[y][:] = blank
+			self._colors[y][:] = row_colors
+
 	def draw_char(self, x, y, char, color=None):
 		"""Draw one character at (x, y); out-of-bounds writes are dropped."""
 		x, y = int(x), int(y)

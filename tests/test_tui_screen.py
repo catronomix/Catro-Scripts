@@ -146,6 +146,14 @@ class CanvasTests(unittest.TestCase):
 		self.assertEqual((canvas.width, canvas.height), (10, 4))
 		self.assertEqual(canvas.region(0, 0, 10, 1), [" " * 10])
 
+	def test_fill_blanks_the_grid_in_one_style(self):
+		canvas = self.make(4, 2)
+		canvas.draw_text(0, 0, "text", "\033[31m")
+		canvas.fill("\033[44m")
+		self.assertEqual(canvas.region(0, 0, 4, 2), [" " * 4, " " * 4])
+		self.assertEqual({cell for row in canvas._colors for cell in row},
+						 {"\033[44m"})
+
 	def test_full_render_frames_the_grid(self):
 		stream = FakeStream(True)
 		canvas = screen.Canvas(width=3, height=2, stream=stream)

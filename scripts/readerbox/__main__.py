@@ -725,7 +725,9 @@ def merge_wavs(blobs, pauses_ms, destination, audio_format="wav",
 	if fmt == "wav" and target:
 		args = ["-ar", str(target)]
 	else:
-		args = ["-ar", str(target or params.framerate)]
+		# libopus only accepts 8/12/16/24/48 kHz, so the source rate (often
+		# 22.05 or 44.1 kHz) makes it refuse the stream; resample to 48 kHz.
+		args = ["-ar", "48000" if fmt == "opus" else str(target or params.framerate)]
 		codecs = {"mp3": ["-c:a", "libmp3lame", "-b:a", "192k"],
 				  "opus": ["-c:a", "libopus", "-b:a", "128k"]}
 		args.extend(codecs.get(fmt, []))

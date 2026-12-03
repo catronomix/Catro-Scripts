@@ -37,7 +37,6 @@ import os
 import sys
 import argparse
 import subprocess
-import re
 
 import tui
 
@@ -47,7 +46,7 @@ VideoReader = None
 
 DEFAULT_VIDEO_EXTS = ('.mp4', '.mkv', '.mov', '.webm', '.avi', '.webp')
 
-from utils.bins import get_bin_path
+from utils.bins import get_bin_path, filter_option
 
 FFMPEG_BIN = get_bin_path("ffmpeg")
 FFPROBE_BIN = get_bin_path("ffprobe")
@@ -58,15 +57,6 @@ def check_ffmpeg():
 		return True
 	except FileNotFoundError:
 		return False
-
-def get_ffmpeg_version():
-	try:
-		result = subprocess.run([FFMPEG_BIN, "-version"], capture_output=True, text=True)
-		match = re.search(r'version (\d+)\.(\d+)', result.stdout.split('\n')[0])
-		if match:
-			return int(match.group(1)), int(match.group(2))
-	except: pass
-	return 0, 0
 
 def has_audio(filename):
 	cmd = [
@@ -334,8 +324,9 @@ def main():
 		print(tui.status("error", "No video files found matching criteria.", cap=cap))
 		return
 
-	v_major, v_minor = get_ffmpeg_version()
-	supports_curve = (v_major > 4) or (v_major == 4 and v_minor >= 3)
+	# The `curve` option is not tied to a version: 4.3+ had it, 9.x dropped it
+	# from `fade` (while `afade` keeps it), so ask the build in front of us.
+	supports_curve = filter_option(FFMPEG_BIN, "fade", "curve")
 	
 	selected_codec = get_codec_choice(cap) if args.codec else "libx264"
 	selected_curve = get_curve_choice(cap) if args.interpolation else "esin"

@@ -454,6 +454,33 @@ class VideoModeTest(TempCase):
 		self.assertFalse((self.clips / "broken.webp.part.webp").exists())
 
 
+class VfrFlagTest(TempCase):
+	"""The frame-timing flag follows the ffmpeg build, not a fixed guess."""
+
+	def fake_ffmpeg(self, version_line):
+		"""A stand-in binary whose `-version` prints `version_line`."""
+		if os.name == "nt":
+			path = self.root / "ffmpeg.bat"
+			path.write_text("@echo off\r\necho {}\r\n".format(version_line),
+							encoding="utf-8")
+		else:
+			path = self.root / "ffmpeg.sh"
+			path.write_text("#!/bin/sh\necho '{}'\n".format(version_line),
+							encoding="utf-8")
+			path.chmod(0o755)
+		return str(path)
+
+	def test_42_build_selects_vsync(self):
+		binary = self.fake_ffmpeg("ffmpeg version 4.2.3 Copyright (c) 2000-2019")
+		self.assertEqual(webp.vfr_flag(binary), ["-vsync", "vfr"])
+
+	def test_51_and_newer_select_fps_mode(self):
+		for line in ("ffmpeg version 5.1 Copyright (c) 2000-2022",
+					 "ffmpeg version 9.1-essentials_build"):
+			binary = self.fake_ffmpeg(line)
+			self.assertEqual(webp.vfr_flag(binary), ["-fps_mode", "vfr"])
+
+
 class ArgumentRulesTest(unittest.TestCase):
 	"""Option combinations argparse and validate() must refuse."""
 

@@ -1,11 +1,13 @@
-# Combine a video with an audio file using FFmpeg (video stream copied as-is)
+# Combine a video with an audio file using FFmpeg (video copied, or VP9 for WebM)
 """
 			VIDEO MUX (AUDIO SWAP)
 			======================
 Combines a video file with an audio file into one new clip. The video stream is
-stream-copied (the picture is never re-encoded) and any audio already inside the
-video is discarded, so the result carries exactly one video track and exactly
-one stereo audio track.
+normally stream-copied (the picture is never re-encoded) and any audio already
+inside the video is discarded, so the result carries exactly one video track and
+exactly one stereo audio track. WebM only holds VP8/VP9/AV1 video, so a source
+in any other codec is re-encoded to VP9 when the output is .webm rather than
+failing on the container's codec check.
 
 Audio rules:
 	- One stereo track is always produced: the first two channels of the source
@@ -14,7 +16,8 @@ Audio rules:
 	- The video decides the length: a longer audio is cut off at the last frame,
 	  a shorter one is padded with silence at the end.
 	- The audio is re-encoded, because trimming, channel mapping, looping and
-	  padding all happen in one filter graph; the video is not.
+	  padding all happen in one filter graph; the video is not, except for the
+	  WebM transcode above.
 
 Usage:
 	catro-scripts videomux <inputvideopath> <inputaudiopath> [options]
@@ -61,6 +64,9 @@ CONTAINER_AUDIO = {
 DEFAULT_AUDIO = ("aac", "aac", ["-b:a", "192k"])
 # Containers whose muxer accepts (and likes) a faststart index.
 FASTSTART_EXTS = (".mp4", ".mov", ".m4v")
+# WebM carries only VP8/VP9/AV1 video; anything else has to be re-encoded.
+WEBM_EXTS = (".webm",)
+WEBM_VIDEO_CODECS = ("vp8", "vp9", "av1")
 
 from utils.bins import get_bin_path
 
@@ -121,6 +127,18 @@ def stream_duration(data, kind):
 		value = _seconds((data or {}).get("format", {}).get("duration"))
 	return value
 
+def video_encoder_args(video, ext):
+	"""`-c:v` args for `ext`: copy what the container holds, else VP9.
+
+	WebM accepts only VP8/VP9/AV1 video, so an H.264 or MPEG-4 source cannot be
+	stream-copied into it. Re-encoding to VP9 keeps the mux working instead of
+	failing on the container's codec check.
+	"""
+	codec = (first_stream(video, "video") or {}).get("codec_name")
+	if (ext or "").lower() in WEBM_EXTS and codec not in WEBM_VIDEO_CODECS:
+		return ["-c:v", "libvpx-vp9", "-crf", "32", "-b:v", "0"]
+	return ["-c:v", "copy"]
+
 def audio_encoder(ext):
 	"""(encoder, label, extra args) for the target container extension."""
 	return CONTAINER_AUDIO.get((ext or "").lower(), DEFAULT_AUDIO)
@@ -176,6 +194,7 @@ def run_mux(video_path, audio_path, output, video, audio_info, options, cap):
 	channels = int(audio_info.get("channels") or 2)
 	sample_rate = int(audio_info.get("sample_rate") or 44100)
 	encoder, _label, extra = audio_encoder(os.path.splitext(output)[1])
+	ext = os.path.splitext(output)[1].lower()
 
 	filter_graph = "[1:a]" + build_audio_filter(
 		channels, sample_rate, options["start"], options["end"],
@@ -184,12 +203,11 @@ def run_mux(video_path, audio_path, output, video, audio_info, options, cap):
 	cmd = [FFMPEG_BIN, "-y", "-i", video_path, "-i", audio_path,
 		   "-filter_complex", filter_graph,
 		   "-map", "0:v:0", "-map", "[aout]",
-		   "-c:v", "copy", "-c:a", encoder, *extra,
+		   *video_encoder_args(video, ext), "-c:a", encoder, *extra,
 		   "-map_metadata", "0", "-map_chapters", "0",
 		   # The video decides the length: the audio is already trimmed to it,
 		   # and `-shortest` keeps a frame-accurate video tail from being padded.
 		   "-shortest"]
-	ext = os.path.splitext(output)[1].lower()
 	if ext in FASTSTART_EXTS:
 		cmd += ["-movflags", "+faststart"]
 	cmd.append(output)
@@ -344,7 +362,10 @@ def main(argv=None):
 	encoder = audio_encoder(os.path.splitext(output)[1])[1]
 	video_duration = stream_duration(video, "video")
 	print()
-	print(tui.header("VIDEO MUX", "video copied, one stereo audio track", cap=cap))
+	video_args = video_encoder_args(video, os.path.splitext(output)[1])
+	print(tui.header("VIDEO MUX", "video to VP9, one stereo audio track"
+					 if video_args != ["-c:v", "copy"] else
+					 "video copied, one stereo audio track", cap=cap))
 	print()
 	print(tui.panel("MUX SETTINGS", [
 		describe("Video", os.path.basename(args.video), cap),

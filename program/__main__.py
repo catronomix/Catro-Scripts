@@ -47,10 +47,10 @@ def main(argv=None):
 			views_tui.edit_file(choice[1])
 			cap = tui.detect()
 			continue
-		_, kind, name = choice
+		_, kind, name, extra = choice
 		if kind == "action":
-			return dispatch.run("action", ["run", name])
-		return dispatch.run(name, [])
+			return dispatch.run("action", ["run", name, *extra])
+		return dispatch.run(name, extra)
 
 
 if __name__ == "__main__":
