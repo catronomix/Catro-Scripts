@@ -8,11 +8,11 @@ This document provides instructions for AI agents working on the `catro-scripts`
 ## Core Components
 - **Entrypoints**: The system is triggered via `catro-scripts.bat` (Windows) and `catro-scripts.sh` (Unix/macOS). These should be maintained for seamless cross-platform execution.
   - The system relies on thin wrappers to bridge the OS environment to the Python toolset.
-  - **Windows (`catro-scripts.bat`)**: Uses `cmd.exe` batch syntax. Leverages `setlocal enabledelayedexpansion` and ANSI escape sequences. Sets `SCRIPT_DIR` to `%~dp0`, validates the existence of the requested Python file, and pipes execution to `python`. Supports `catro-scripts .` to invoke `action.py`.
+  - **Windows (`catro-scripts.bat`)**: Uses `cmd.exe` batch syntax. Leverages `setlocal enabledelayedexpansion` and ANSI escape sequences. Sets `SCRIPT_DIR` to `%~dp0`, validates the existence of the requested Python file, and pipes execution to `python`. Supports `catro-scripts .` to invoke `scripts/action`.
   - **Unix/macOS (`catro-scripts.sh`)**: Uses Bash. Defines global ANSI variables. Detects `Darwin` (macOS) vs. `Linux` to provide accurate configuration instructions. Sets `SCRIPT_DIR` using `dirname`, validates existence, and uses `exec` to pass control to `python3`.
 - **Screensaver**: This is a specialized module acting as a "wrapper-within-a-wrapper." Ensure any changes to the screensaver logic respect the recursive nature of its execution.
   - The screensaver system functions as a recursive wrapper:
-    1. `screensaver.py` acts as the entrypoint for all `.screensaver` files.
+    1. `scripts/screensaver` acts as the entrypoint for all `.screensaver` files.
     2. It parses the target file, which contains custom logic or configuration.
     3. The wrapper handles the lifecycle (start, run, stop) and standardizes display interactions: plugins receive a `tui.TerminalRenderer` and must keep working through `draw_char`/`draw_text`/`render`/`clear`.
   - **Rule**: Never modify core screensaver loop logic without ensuring backward compatibility for existing `.screensaver` files.
@@ -45,7 +45,7 @@ This document provides instructions for AI agents working on the `catro-scripts`
       shrinking close-out list, not an escape hatch for new code).
     - **Tables**: Use `tui.render_table()`/`print_table()` (box glyphs, ASCII
       fallback) or `tui.key_values()`/`banner()`/`section()` instead of drawing
-      borders by hand. Keep the header/footer structure seen in `list.py`.
+      borders by hand. Keep the header/footer structure seen in `program/views_list.py`.
     - **Pipes**: stdout that is not a tty gets plain TAB-separated output by
       default - no ANSI, glyphs or padding - unless the run explicitly asks for
       colour (`FORCE_COLOR`/`CLICOLOR_FORCE`/`CATRO_COLOR`), which gets the full

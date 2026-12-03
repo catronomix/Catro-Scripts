@@ -47,45 +47,18 @@ else
     exit 127
 fi
 
-# Identify OS for tailored instructions
-OS_TYPE="$(uname)"
-if [ "$OS_TYPE" = "Darwin" ]; then
-    OS_NAME="macOS"
-    SHELL_CONFIG=".zshrc or .bash_profile"
-else
-    OS_NAME="Linux"
-    SHELL_CONFIG=".bashrc or .zshrc"
-fi
+# Put the checkout on PYTHONPATH so scripts and the launcher resolve `tui` and
+# `utils` from any working directory.
+export PYTHONPATH="$SCRIPT_DIR${PYTHONPATH:+:$PYTHONPATH}"
 
-# Check if an argument was provided
+# No argument: the fullscreen TUI is the default. A leading "-" is a launcher
+# flag (-i / --interactive), not a script name.
 if [ -z "$1" ]; then
-    echo -e "${C_BOLD}${C_HEADER}============================================================${C_RESET}"
-    echo -e "                ${C_BOLD}CATRO SCRIPTS SETUP & USAGE (${OS_NAME})${C_RESET}"
-    echo -e "${C_BOLD}${C_HEADER}============================================================${C_RESET}"
-    echo -e "${C_YELLOW}SETUP:${C_RESET}"
-    echo -e "1. Ensure this folder is in your PATH."
-    echo -e "   Add this to your ${C_BOLD}${SHELL_CONFIG}${C_RESET}:"
-    echo -e "   ${C_CYAN}export PATH=\"\$PATH:${SCRIPT_DIR}\"${C_RESET}"
-    echo -e "2. Make sure this script is executable:"
-    echo -e "   ${C_CYAN}chmod +x catro-scripts.sh${C_RESET}"
-    echo -e ""
-    echo -e "${C_YELLOW}USAGE:${C_RESET}"
-    echo -e "${C_BOLD}catro-scripts${C_RESET} [script_name] [arguments]"
-    echo -e ""
-    echo -e "${C_YELLOW}EXAMPLES:${C_RESET}"
-    echo -e "${C_GREEN}catro-scripts randomsorter 10 5 --ext .png${C_RESET}"
-    echo -e "${C_GREEN}catro-scripts list${C_RESET}"
-    echo -e "${C_BOLD}${C_HEADER}============================================================${C_RESET}"
-
-    # Use the list utility if it exists
-    if [ -f "$SCRIPT_DIR/list.py" ]; then
-        "$PYTHON" "$SCRIPT_DIR/list.py"
-    else
-        echo -e "${C_CYAN}Available scripts in folder:${C_RESET}"
-        ls "$SCRIPT_DIR"/*.py 2>/dev/null | xargs -n 1 basename | sed 's/\.py$//'
-    fi
-    exit 0
+    exec "$PYTHON" -m program
 fi
+case "$1" in
+    -*) exec "$PYTHON" -m program "$@" ;;
+esac
 
 # Check for shorthand '.' to invoke the 'action' script with a 'run' command.
 # The resolved path is exec'd so the shorthand still works through a symlink.
@@ -95,7 +68,7 @@ if [ "$1" = "." ]; then
 fi
 
 SCRIPT_NAME="$1"
-FULL_PATH="$SCRIPT_DIR/$SCRIPT_NAME.py"
+FULL_PATH="$SCRIPT_DIR/scripts/$SCRIPT_NAME/__main__.py"
 
 # Check if the .py file exists. An exact-case match is the normal path and
 # keeps its output byte-identical. Linux filesystems are case-sensitive while
@@ -104,13 +77,14 @@ FULL_PATH="$SCRIPT_DIR/$SCRIPT_NAME.py"
 # `tr` lowercases instead of bash 4's case-modification expansion, which
 # macOS bash 3.2 does not support.
 if [ ! -f "$FULL_PATH" ]; then
-    WANT="$(printf '%s' "$SCRIPT_NAME.py" | tr '[:upper:]' '[:lower:]')"
+    WANT="$(printf '%s' "$SCRIPT_NAME" | tr '[:upper:]' '[:lower:]')"
     HITS=0
     MATCH=""
     MATCHES=""
-    for CANDIDATE in "$SCRIPT_DIR"/*.py; do
+    for CANDIDATE in "$SCRIPT_DIR"/scripts/*/__main__.py; do
         [ -f "$CANDIDATE" ] || continue
-        BASE="${CANDIDATE##*/}"
+        PKG="${CANDIDATE%/__main__.py}"
+        BASE="${PKG##*/}"
         if [ "$(printf '%s' "$BASE" | tr '[:upper:]' '[:lower:]')" = "$WANT" ]; then
             HITS=$((HITS + 1))
             MATCH="$CANDIDATE"
@@ -121,16 +95,16 @@ if [ ! -f "$FULL_PATH" ]; then
     if [ "$HITS" -eq 1 ]; then
         # One case variant: run it, but say so on stderr so a script that
         # breaks under Linux's case rules is easy to spot.
-        echo "note: \"$SCRIPT_NAME\" matched \"${MATCH##*/}\"" >&2
+        echo "note: \"$SCRIPT_NAME\" matched \"${BASE}\"" >&2
         FULL_PATH="$MATCH"
     elif [ "$HITS" -gt 1 ]; then
-        echo -e "${C_RED}Error: \"$SCRIPT_NAME.py\" matches more than one script:$MATCHES${C_RESET}" >&2
+        echo -e "${C_RED}Error: \"$SCRIPT_NAME\" matches more than one script:$MATCHES${C_RESET}" >&2
         exit 1
     else
         echo -e "${C_RED}Error: Script \"$SCRIPT_NAME.py\" not found in $SCRIPT_DIR${C_RESET}"
         exit 1
     fi
-    unset WANT HITS MATCH MATCHES CANDIDATE BASE
+    unset WANT HITS MATCH MATCHES CANDIDATE PKG BASE
 fi
 
 # Shift the arguments so we can pass the rest to python

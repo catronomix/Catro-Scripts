@@ -36,31 +36,24 @@ if not defined PY_CMD (
     exit /b 9009
 )
 
-:: Check if an argument was provided
+:: Put the checkout on PYTHONPATH so scripts and the launcher resolve `tui` and
+:: `utils` from any working directory.
+if defined PYTHONPATH (
+    set "PYTHONPATH=%SCRIPT_DIR%;%PYTHONPATH%"
+) else (
+    set "PYTHONPATH=%SCRIPT_DIR%"
+)
+
+:: No argument: the fullscreen TUI is the default. A leading "-" is a launcher
+:: flag (-i / --interactive), not a script name.
 if "%~1"=="" (
-    echo %C_BOLD%%C_HEADER%============================================================%C_RESET%
-    echo                %C_BOLD%CATRO SCRIPTS SETUP ^& USAGE%C_RESET%
-    echo %C_BOLD%%C_HEADER%============================================================%C_RESET%
-    echo %C_YELLOW%SETUP:%C_RESET%
-    echo 1. Ensure this folder is in your Windows PATH variable.
-    echo    %C_CYAN%Current Folder:%C_RESET% %SCRIPT_DIR%
-    echo.
-    echo %C_YELLOW%USAGE:%C_RESET%
-    echo %C_BOLD%catro-scripts%C_RESET% [script_name] [arguments]
-    echo.
-    echo %C_YELLOW%EXAMPLES:%C_RESET%
-    echo %C_GREEN%catro-scripts randomsorter 10 5 --ext .png%C_RESET%
-    echo %C_GREEN%catro-scripts list%C_RESET%
-    echo %C_BOLD%%C_HEADER%============================================================%C_RESET%
-    
-    :: Use the list utility if it exists to show available scripts
-    if exist "%SCRIPT_DIR%list.py" (
-        %PY_CMD% "%SCRIPT_DIR%list.py"
-    ) else (
-        echo %C_CYAN%Available scripts in folder:%C_RESET%
-        dir /b "%SCRIPT_DIR%*.py"
-    )
-    exit /b 0
+    %PY_CMD% -m program
+    exit /b %errorlevel%
+)
+set "FIRST_ARG=%~1"
+if "%FIRST_ARG:~0,1%"=="-" (
+    %PY_CMD% -m program %*
+    exit /b %errorlevel%
 )
 
 :: Check for action shorthand '.' to invoke the action script with a 'run' command.
@@ -72,11 +65,11 @@ goto :collect
 :not_dot
 set "MODE=script"
 set "SCRIPT_NAME=%~1"
-set "FULL_PATH=%SCRIPT_DIR%%SCRIPT_NAME%.py"
+set "FULL_PATH=%SCRIPT_DIR%scripts\%SCRIPT_NAME%\__main__.py"
 
-:: Check if the .py file exists
+:: Check if the script package exists
 if not exist "%FULL_PATH%" (
-    echo %C_RED%Error: Script "%SCRIPT_NAME%.py" not found in %SCRIPT_DIR%%C_RESET%
+    echo %C_RED%Error: Script "%SCRIPT_NAME%" not found in %SCRIPT_DIR%scripts%C_RESET%
     exit /b 1
 )
 
@@ -113,5 +106,5 @@ if "%MODE%"=="action" goto :run_action
 exit /b %errorlevel%
 
 :run_action
-%PY_CMD% "%SCRIPT_DIR%action.py" run %ARGS%
+%PY_CMD% "%SCRIPT_DIR%scripts\action\__main__.py" run %ARGS%
 exit /b %errorlevel%
