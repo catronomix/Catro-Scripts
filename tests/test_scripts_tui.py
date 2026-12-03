@@ -15,6 +15,9 @@ ANSI strings:
 		loses only the escapes.
 	- No migrated script still carries a private escape sequence or its own
 		`Colors` class: that is the gate this migration has to keep closed.
+	- The launcher (`program/views_tui.py`): rows, key handling, the
+		`[tui] history` data shape, ASCII-caps drawing and the actions reload
+		after an edit (`LauncherViewTest`, `LauncherReloadTest`).
 	- `ThemedOutputTest`: every in-scope script that prints output calls at
 		least one shared page-chrome/table helper (`tui.header`, `tui.panel`,
 		`tui.rule`, `tui.status`, `tui.field`, `tui.fill`, `tui.menu`, or the
@@ -34,6 +37,7 @@ import json
 import ast
 import os
 import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -412,6 +416,149 @@ class ScreensaverMenuTest(unittest.TestCase):
 		out = stream.getvalue()
 		self.assertIn(tui.screen.CURSOR_SHOW, out)
 		self.assertIn(tui.screen.ALT_SCREEN_OFF, out)
+
+
+class LauncherViewTest(unittest.TestCase):
+	"""The fullscreen launcher's pure seams: rows, keys, history and ASCII.
+
+	ScreensaverMenuTest is the precedent for a fullscreen menu; here `draw()`
+	gets a fake screen and `handle()` gets key tokens, so no live tty is owed.
+	config.ini is redirected to a temp file through the `tui.config` seam.
+	"""
+
+	RECORDS = (
+		{"id": "count", "name": "COUNT", "size": 0, "description": "Count"},
+		{"id": "alias", "name": "ALIAS", "size": 0, "description": "Aliases"},
+	)
+	ACTIONS = {"clear": {"command": "cls", "description": "Clear the screen"}}
+
+	class Screen:
+		def __init__(self, width=80, height=24):
+			self._buffer = io.StringIO()
+			self._size = (width, height)
+
+		def size(self):
+			return self._size
+
+		def write(self, text):
+			return self._buffer.write(text)
+
+		def flush(self):
+			pass
+
+		def getvalue(self):
+			return self._buffer.getvalue()
+
+	def setUp(self):
+		from program import views_tui
+		self.views = views_tui
+		self.folder = tempfile.mkdtemp()
+		self.previous = tui.config.CONFIG_FILE
+		tui.config.CONFIG_FILE = os.path.join(self.folder, "config.ini")
+		self.addCleanup(setattr, tui.config, "CONFIG_FILE", self.previous)
+		self.addCleanup(shutil.rmtree, self.folder, True)
+
+	def state(self):
+		return {"items": self.views.build_items(self.RECORDS, self.ACTIONS),
+				"focus": 0, "offset": 0, "mode": "browse", "option": 0,
+				"history": [], "history_focus": 0, "help": False,
+				"help_scroll": 0, "saved": None}
+
+	def test_rows_are_scripts_then_actions_then_utilities(self):
+		items = self.views.build_items(self.RECORDS, self.ACTIONS)
+		self.assertEqual([item["kind"] for item in items],
+						 ["script", "script", "action",
+						  "history", "options", "exit"])
+
+	def test_movement_wraps_and_enter_returns_the_run_tuple(self):
+		state = self.state()
+		self.views.handle(state, "up")
+		self.assertEqual(state["items"][state["focus"]]["kind"], "exit")
+		self.views.handle(state, "down")
+		self.assertEqual(state["items"][state["focus"]]["id"], "count")
+		self.assertEqual(self.views.handle(state, "enter"),
+						 ("run", "script", "count"))
+		self.views.handle(state, "down")
+		self.views.handle(state, "down")
+		self.assertEqual(self.views.handle(state, "space"),
+						 ("run", "action", "clear"))
+		self.assertEqual(self.views.handle(state, "esc"), "quit")
+
+	def test_edit_returns_the_focused_file(self):
+		state = self.state()
+		result = self.views.handle(state, "e")
+		self.assertEqual(result[0], "edit")
+		self.assertTrue(result[1].endswith("__main__.py"), result[1])
+
+	def test_history_is_newest_first_deduplicated_and_capped(self):
+		for index in range(self.views.HISTORY_LIMIT + 2):
+			self.views.remember("script", "s{}".format(index))
+		self.views.remember("action", "last")
+		self.views.remember("script", "s0")
+		entries = self.views.history()
+		self.assertEqual(entries[0], "script:s0")
+		self.assertEqual(len(entries), self.views.HISTORY_LIMIT)
+		self.assertEqual(len(entries), len(set(entries)))
+
+	def test_ascii_capabilities_draw_without_unicode(self):
+		cap = tui.Capabilities(level="16", unicode=False, width=80,
+							   isatty=True, plain=False, reason="test")
+		screen = self.Screen()
+		self.views.draw(screen, self.state(), cap)
+		text = screen.getvalue()
+		self.assertIn("|", text, "ASCII caps lost the column separator")
+		self.assertEqual([char for char in text if ord(char) > 127], [])
+
+	def test_failed_option_save_is_surfaced(self):
+		cap = tui.Capabilities(level="16", unicode=True, width=80,
+							   isatty=True, plain=False, reason="test")
+		state = self.state()
+		state["focus"] = [item["kind"] for item in state["items"]].index(
+			"options")
+		state["mode"] = "options"
+		tui.config.CONFIG_FILE = self.folder  # a directory: writes raise OSError
+		self.views.handle(state, "enter")
+		screen = self.Screen()
+		self.views.draw(screen, state, cap)
+		self.assertIs(state["saved"], False)
+		self.assertIn("[warn]", screen.getvalue())
+
+	def test_end_key_clamps_help_scroll_so_up_moves(self):
+		cap = tui.Capabilities(level="16", unicode=True, width=80,
+							   isatty=True, plain=False, reason="test")
+		state = self.state()
+		self.views.handle(state, "h")
+		self.views.handle(state, "end")
+		self.views.draw(self.Screen(), state, cap)
+		bottom = state["help_scroll"]
+		self.assertLess(bottom, 10 ** 6, "end must leave a clamped scroll")
+		self.views.handle(state, "up")
+		self.assertEqual(state["help_scroll"], max(0, bottom - 1))
+
+
+class LauncherReloadTest(unittest.TestCase):
+	"""An edit can change actions.json, so the loop reloads it."""
+
+	def test_returning_from_edit_reloads_the_actions(self):
+		from program import __main__ as launcher
+		cap = tui.Capabilities(level="16", unicode=True, width=80,
+							   isatty=True, plain=False, reason="test")
+		with mock.patch.object(launcher.tui, "init_ansi"), \
+				mock.patch.object(launcher.tui, "detect", return_value=cap), \
+				mock.patch.object(launcher.scan, "script_records",
+								  return_value=[]), \
+				mock.patch.object(launcher.action, "load_actions",
+								  return_value={}) as loads, \
+				mock.patch.object(launcher.views_tui, "fullscreen",
+								  side_effect=[("edit", "file.py"),
+											   ("run", "script", "count")]), \
+				mock.patch.object(launcher.views_tui, "edit_file"), \
+				mock.patch.object(launcher.dispatch, "run",
+								  return_value=0) as run:
+			launcher.main([])
+		self.assertEqual(loads.call_count, 2,
+						 "actions must be reloaded after an edit")
+		run.assert_called_once_with("count", [])
 
 
 class KeygenMarkerTests(unittest.TestCase):

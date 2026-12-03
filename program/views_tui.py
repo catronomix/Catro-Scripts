@@ -24,6 +24,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 
 import tui
 
@@ -129,11 +130,12 @@ def history():
 
 
 def remember(kind, name):
-	"""Push one run onto the config.ini history, newest first, de-duplicated."""
+	"""Push one run onto config.ini history; False when the write failed."""
 	token = "{}:{}".format(kind, name)
 	entries = [item for item in history() if item != token]
 	entries.insert(0, token)
-	config.set("tui", "history", HISTORY_KEY.join(entries[:HISTORY_LIMIT]))
+	return config.set("tui", "history",
+					  HISTORY_KEY.join(entries[:HISTORY_LIMIT]))
 
 
 def _split_token(token):
@@ -253,8 +255,13 @@ def _options_detail(state, width, cap):
 	rows.append("")
 	rows.append(tui.status("info", "ENTER/SPACE cycles, ESC returns.",
 						   width=width, cap=cap))
-	rows.append(tui.status("info", "Saved to " + str(config.path()),
-						   width=width, cap=cap))
+	if state["saved"] is False:
+		rows.append(tui.status("warn",
+							   "Could not save to " + str(config.path()),
+							   width=width, cap=cap))
+	else:
+		rows.append(tui.status("info", "Saved to " + str(config.path()),
+							   width=width, cap=cap))
 	return rows
 
 
@@ -287,6 +294,7 @@ def _help_detail(item, state, width, cap):
 		rows.append(tui.style(tui.truncate(expanded, width), fg="fg",
 							  cap=cap))
 	start = min(state["help_scroll"], max(0, len(rows) - 2))
+	state["help_scroll"] = start
 	return rows[:2] + rows[2 + start:]
 
 
@@ -328,7 +336,8 @@ def draw(screen, state, cap):
 	list_height = max(3, body_height - 4)
 	left = _left(state, list_height, left_width, cap)
 	right = _detail(state, right_width, cap)
-	separator = tui.style(" \u2502 ", fg="border-fg", cap=cap)
+	bar = tui.table.glyphs_for(cap)["v"] if cap.unicode else "|"
+	separator = tui.style(" " + bar + " ", fg="border-fg", cap=cap)
 
 	lines = list(header)
 	for row in range(body_height):
@@ -366,7 +375,9 @@ def _cycle_option(state):
 	_, section, key, values = OPTIONS[state["option"]]
 	current = config.get(section, key, "auto")
 	index = values.index(current) if current in values else 0
-	config.set(section, key, values[(index + 1) % len(values)])
+	state["saved"] = config.set(section, key,
+								values[(index + 1) % len(values)])
+	return state["saved"]
 
 
 def handle(state, key):
@@ -454,7 +465,9 @@ def fullscreen(records, actions, cap=None):
 		"history_focus": 0,
 		"help": False,
 		"help_scroll": 0,
+		"saved": None,
 	}
+	result = None
 	with tui.Screen() as screen, tui.keys.raw_mode():
 		while True:
 			draw(screen, state, cap)
@@ -462,7 +475,9 @@ def fullscreen(records, actions, cap=None):
 			if result == "quit":
 				return None
 			if isinstance(result, tuple):
-				if result[0] == "run":
-					remember(result[1], result[2])
-				return result
+				break
 			cap = tui.detect()
+	if result[0] == "run" and not remember(result[1], result[2]):
+		sys.stderr.write(tui.status(
+			"warn", "Could not save history to " + str(config.path())) + "\n")
+	return result

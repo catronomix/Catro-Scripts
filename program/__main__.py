@@ -38,8 +38,8 @@ def main(argv=None):
 	if shade or cap.plain or not cap.isatty:
 		return views_list.render_list(cap=cap, shade=shade, records=records)
 
-	actions = action.load_actions(cap)
 	while True:
+		actions = action.load_actions(cap)
 		choice = views_tui.fullscreen(records, actions, cap)
 		if choice is None:
 			return 0
