@@ -362,7 +362,10 @@ def main(argv=None):
 	encoder = audio_encoder(os.path.splitext(output)[1])[1]
 	video_duration = stream_duration(video, "video")
 	print()
-	print(tui.header("VIDEO MUX", "video copied, one stereo audio track", cap=cap))
+	video_args = video_encoder_args(video, os.path.splitext(output)[1])
+	print(tui.header("VIDEO MUX", "video to VP9, one stereo audio track"
+					 if video_args != ["-c:v", "copy"] else
+					 "video copied, one stereo audio track", cap=cap))
 	print()
 	print(tui.panel("MUX SETTINGS", [
 		describe("Video", os.path.basename(args.video), cap),
