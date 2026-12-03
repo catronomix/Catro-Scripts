@@ -478,7 +478,7 @@ def _args_panel(state, width, cap):
 		}
 		if not spec.get("boolean"):
 			row["field"] = tui.TextField(
-				0, 0, "", width=max(8, width - 28), hint=spec.get("hint", ""),
+				0, 0, "", width=max(8, width - 31), hint=spec.get("hint", ""),
 				cap=cap)
 		rows.append(row)
 	run = tui.Button(0, 0, "Run", cap=cap)
