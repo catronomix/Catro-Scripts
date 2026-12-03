@@ -34,7 +34,6 @@ COLUMN_WIDTHS = [4, 25, 10, 50]
 def render_list(cap=None, shade=False, records=None):
 	"""Paint the inline list; `shade` selects the `-i` interactive variant."""
 	cap = cap or tui.detect()
-	records = scan.script_records() if records is None else records
 
 	print()
 	print(tui.header("--- SCRIPT DIRECTORY SCAN ---",
@@ -42,6 +41,7 @@ def render_list(cap=None, shade=False, records=None):
 	print()
 
 	try:
+		records = scan.script_records() if records is None else records
 		if not records:
 			print(tui.status("warn",
 							 "No other Python scripts found in this directory.",

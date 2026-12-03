@@ -46,15 +46,13 @@ if defined PYTHONPATH (
 
 :: No argument: the fullscreen TUI is the default. A leading "-" is a launcher
 :: flag (-i / --interactive), not a script name.
-if "%~1"=="" (
-    %PY_CMD% -m program
-    exit /b %errorlevel%
-)
+::
+:: These two cases jump to a top-level label instead of calling inside the
+:: parenthesised block: `%errorlevel%` there would be expanded when the block is
+:: parsed, before the child runs, so the child's exit code would be lost.
+if "%~1"=="" goto :run_launcher
 set "FIRST_ARG=%~1"
-if "%FIRST_ARG:~0,1%"=="-" (
-    %PY_CMD% -m program %*
-    exit /b %errorlevel%
-)
+if "%FIRST_ARG:~0,1%"=="-" goto :run_launcher
 
 :: Check for action shorthand '.' to invoke the action script with a 'run' command.
 if not "%~1"=="." goto :not_dot
@@ -107,4 +105,11 @@ exit /b %errorlevel%
 
 :run_action
 %PY_CMD% "%SCRIPT_DIR%scripts\action\__main__.py" run %ARGS%
+exit /b %errorlevel%
+
+:: No script name, or a launcher flag: hand the whole argument list to the
+:: Python launcher. Reached only by goto, so this exit is top-level and its
+:: `%errorlevel%` is the child's real code.
+:run_launcher
+%PY_CMD% -m program %*
 exit /b %errorlevel%
