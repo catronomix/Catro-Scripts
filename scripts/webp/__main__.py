@@ -100,8 +100,18 @@ ENCODER = "libwebp"
 # canvas the animation needs.
 SHOWINFO_SIZE = re.compile(r"\bs:(\d+)x(\d+)\b")
 
+# The first release that knows -fps_mode (and still knows -vsync); 7 dropped
+# -vsync, so older builds need the legacy spelling.
+FPS_MODE_VERSION = (5, 1)
+FPS_MODE_FLAG = ("-fps_mode", "vfr")
+VSYNC_FLAG = ("-vsync", "vfr")
+VERSION_LINE = re.compile(r"ffmpeg version n?(\d+)\.(\d+)")
+
 
 FFMPEG_BIN = get_bin_path("ffmpeg")
+
+# Resolved once per process: the version probe costs a subprocess.
+_VFR_FLAG = None
 
 
 def check_ffmpeg():
@@ -112,6 +122,41 @@ def check_ffmpeg():
 		return True
 	except FileNotFoundError:
 		return False
+
+
+def ffmpeg_version(binary=None):
+	"""The line `ffmpeg -version` prints first, or "" when it cannot run."""
+	command = [binary or FFMPEG_BIN, "-version"]
+	try:
+		done = subprocess.run(command, stdin=subprocess.DEVNULL,
+							  stdout=subprocess.PIPE,
+							  stderr=subprocess.DEVNULL)
+	except OSError:
+		return ""
+	text = done.stdout.decode("utf-8", "replace")
+	return text.splitlines()[0] if text else ""
+
+
+def vfr_flag(binary=None):
+	"""The frame-timing option this ffmpeg build understands, as two words.
+
+	`-fps_mode vfr` replaced `-vsync vfr` in 5.1 and 7 removed `-vsync`, so
+	neither spelling is universal. The version probe picks the modern one from
+	5.1 on and the legacy one for older builds; an unreadable version assumes
+	a current build.
+	"""
+	match = VERSION_LINE.search(ffmpeg_version(binary))
+	if match and tuple(int(part) for part in match.groups()) < FPS_MODE_VERSION:
+		return list(VSYNC_FLAG)
+	return list(FPS_MODE_FLAG)
+
+
+def current_vfr_flag():
+	"""vfr_flag() for the bundled/PATH ffmpeg, probed once per run."""
+	global _VFR_FLAG
+	if _VFR_FLAG is None:
+		_VFR_FLAG = vfr_flag()
+	return _VFR_FLAG
 
 
 def get_ffmpeg_instructions(cap):
@@ -335,16 +380,15 @@ def encode_command(listing, args, duration, width, height, destination):
 	"""Build the second pass: encode the concat list as an animated WebP.
 
 	`-r` before the input pins the source frame rate to the requested frame
-	duration and `-vsync vfr` keeps it, otherwise ffmpeg snaps every frame
-	to 25 fps and 100 ms becomes 120 ms. `-vsync` is used instead of its
-	successor `-fps_mode` because hosts still carry older ffmpeg builds
-	(4.2 and earlier) that only know `-vsync`; new builds accept it too.
+	duration and the probed variable-frame-rate flag keeps it, otherwise ffmpeg
+	snaps every frame to 25 fps and 100 ms becomes 120 ms. That flag is
+	`-fps_mode vfr` or `-vsync vfr` depending on the build (see vfr_flag).
 	`-loop` and `-f webp` are muxer options, so they must sit with the output.
 	"""
 	command = [FFMPEG_BIN, "-y", "-loglevel", "error", "-nostdin",
 			   "-r", "1000/{}".format(duration),
-			   "-f", "concat", "-safe", "0", "-i", listing,
-			   "-vsync", "vfr"]
+			   "-f", "concat", "-safe", "0", "-i", listing]
+	command += current_vfr_flag()
 	if args.opaque is not None:
 		command += ["-filter_complex",
 					opaque_filter(width, height, args.opaque),
@@ -357,11 +401,11 @@ def encode_command(listing, args, duration, width, height, destination):
 def video_encode_command(source, args, fps, destination):
 	"""Build the one-pass video encode.
 
-	Without --fps the source timing is passed through unchanged (`-vsync vfr`
-	keeps the original frame intervals instead of snapping them to a guessed
-	constant rate; `-vsync` rather than `-fps_mode` for older ffmpeg builds,
-	see encode_command). With --fps the `fps` filter resamples to that rate;
-	`-r` is avoided because it duplicates frames at the tail.
+	Without --fps the source timing is passed through unchanged (the probed
+	variable-frame-rate flag keeps the original frame intervals instead of
+	snapping them to a guessed constant rate; see vfr_flag). With --fps the
+	`fps` filter resamples to that rate; `-r` is avoided because it duplicates
+	frames at the tail.
 	"""
 	command = [FFMPEG_BIN, "-y", "-loglevel", "error", "-nostdin",
 			   "-i", source]
@@ -373,7 +417,7 @@ def video_encode_command(source, args, fps, destination):
 		if chain:
 			command += ["-vf", chain]
 	if fps is None:
-		command += ["-vsync", "vfr"]
+		command += current_vfr_flag()
 	return command + encoder_options(args) + [destination]
 
 
