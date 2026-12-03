@@ -54,7 +54,11 @@ FOOTER = ("UP/DOWN move   ENTER open   H help   E edit   TAB pane   "
 LOOKS = ("soft", "light", "dark")
 
 # `[tui]` settings the options pane persists; (default) is the shipped value.
+# Both terminal toggles default off: the launcher keeps exiting to the shell,
+# which is the only runner it has today.
 OPTION_DEFAULTS = {
+	"inline_terminal": "0",
+	"tui_terminal": "0",
 	"print_history": "0",
 	"editor": "",
 	"save_history": "1",
@@ -337,40 +341,58 @@ def _help_rows(item, state, width, cap):
 # --------------------------------------------------------------------------- #
 
 def _options_rows(state, width, cap):
-	"""The options pane's rows; each carries the widget that edits it."""
+	"""The options pane's seven controls, in display order.
+
+	Every control owns exactly one row: Theme, the two embedded-terminal
+	toggles, Print command history, the editor command, Save history with its
+	limit, and the Save/Revert/Cancel buttons. The width-dependent fields are
+	sized from the pane interior so the row never spills past the frame.
+	"""
 	options = state.get("options")
-	if not options:
-		look = tui.palette.look()
-		index = LOOKS.index(look) if look in LOOKS else 0
-		options = {"rows": None, "focus": 0, "editing": False}
-		options["rows"] = [
-			{"kind": "select", "key": "theme", "label": "Theme",
-			 "widget": tui.SelectField(0, 0, LOOKS, index=index, cap=cap)},
-			{"kind": "check", "key": "print_history",
-			 "label": "Print command history on close",
-			 "widget": tui.CheckField(
-				 0, 0, "Print command history on close",
-				 _flag("print_history", False), cap=cap)},
-			{"kind": "text", "key": "editor", "label": "Editor command",
-			 "widget": tui.TextField(
-				 0, 0, config.get("tui", "editor", ""),
-				 width=max(10, width - 34), cap=cap)},
-			{"kind": "check", "key": "save_history",
-			 "label": "Save history",
-			 "widget": tui.CheckField(0, 0, "Save history",
-									  _flag("save_history", True), cap=cap)},
-			{"kind": "text", "key": "history_limit", "label": "Max entries",
-			 "widget": tui.TextField(
-				 0, 0, config.get("tui", "history_limit", str(HISTORY_LIMIT)),
-				 width=8, validator=lambda value: value.isdigit())},
-			{"kind": "button", "key": "save", "label": "",
-			 "widget": tui.Button(0, 0, "Save", cap=cap)},
-			{"kind": "button", "key": "revert", "label": "",
-			 "widget": tui.Button(0, 0, "Revert", cap=cap)},
-			{"kind": "button", "key": "cancel", "label": "",
-			 "widget": tui.Button(0, 0, "Cancel", cap=cap)},
-		]
-		state["options"] = options
+	if options:
+		return options
+	look = tui.palette.look()
+	index = LOOKS.index(look) if look in LOOKS else 0
+	cell = max(20, width - 4)
+	editor_label = "Preferred editor: "
+	editor_suffix = " <script filename>"
+	editor_width = max(8, cell - 2 - len(editor_label) - len(editor_suffix))
+	limit_width = 6
+	options = {"rows": None, "focus": 0, "editing": False}
+	options["rows"] = [
+		{"kind": "select", "key": "theme", "label": "Theme",
+		 "widget": tui.SelectField(0, 0, LOOKS, index=index, cap=cap)},
+		{"kind": "check", "key": "inline_terminal",
+		 "widget": tui.CheckField(
+			 0, 0, "Inline scripts: use embedded terminal",
+			 _flag("inline_terminal", False), cap=cap)},
+		{"kind": "check", "key": "tui_terminal",
+		 "widget": tui.CheckField(
+			 0, 0, "TUI scripts: use embedded terminal",
+			 _flag("tui_terminal", False), cap=cap)},
+		{"kind": "check", "key": "print_history",
+		 "widget": tui.CheckField(
+			 0, 0, "Print command history on close",
+			 _flag("print_history", False), cap=cap)},
+		{"kind": "text", "key": "editor", "label": editor_label,
+		 "suffix": editor_suffix,
+		 "widget": tui.TextField(
+			 0, 0, config.get("tui", "editor", ""),
+			 width=editor_width, cap=cap)},
+		{"kind": "history", "key": "save_history", "selected": 0,
+		 "widget": tui.CheckField(
+			 0, 0, "Save history", _flag("save_history", True), cap=cap),
+		 "limit": tui.TextField(
+			 0, 0, config.get("tui", "history_limit", str(HISTORY_LIMIT)),
+			 width=limit_width,
+			 validator=lambda value: value.isdigit() and int(value) > 0,
+			 cap=cap)},
+		{"kind": "buttons", "key": "actions", "selected": 0,
+		 "buttons": [("save", tui.Button(0, 0, "Save", cap=cap)),
+					 ("revert", tui.Button(0, 0, "Revert", cap=cap)),
+					 ("cancel", tui.Button(0, 0, "Cancel", cap=cap))]},
+	]
+	state["options"] = options
 	return options
 
 
@@ -385,13 +407,16 @@ def _options_save(state):
 	ok = True
 	values = {}
 	for row in options.get("rows") or []:
-		key, widget = row["key"], row["widget"]
+		key = row["key"]
 		if row["kind"] == "check":
-			values[key] = "1" if widget.value else "0"
+			values[key] = "1" if row["widget"].value else "0"
 		elif row["kind"] == "text":
-			values[key] = widget.value.strip()
+			values[key] = row["widget"].value.strip()
 		elif row["kind"] == "select":
-			values[key] = widget.selected()
+			values[key] = row["widget"].selected()
+		elif row["kind"] == "history":
+			values[key] = "1" if row["widget"].value else "0"
+			values["history_limit"] = row["limit"].value.strip()
 	for key, value in values.items():
 		if key == "theme":
 			if value != tui.palette.look():
@@ -406,39 +431,48 @@ def _options_save(state):
 
 
 def _options_rows_body(state, width, cap):
-	"""Rows for the options pane: text rows plus the widget rows themselves."""
+	"""One row per control: marker, label text and the widgets on that row."""
 	options = _options_rows(state, width, cap)
 	focus = options["focus"]
 	rows = []
 
-	def add(line="", widget=None, control=None):
-		focused = control is not None and options["rows"].index(
-			control) == focus
-		if widget is not None and not line:
-			line = _ink("> " if focused else "  ", cap)
-		rows.append({"line": line,
-					 "widgets": [(widget, 2)] if widget else [],
+	def add(control, line, widgets, focused):
+		rows.append({"line": _ink(line, cap), "widgets": widgets,
 					 "focused": focused, "control": control})
 
-	for control in options["rows"]:
+	for index, control in enumerate(options["rows"]):
 		kind = control["kind"]
-		if kind == "button":
-			add("", control["widget"], control)
-			continue
+		focused = index == focus
+		marker = "> " if focused else "  "
 		if kind == "select":
-			add(_ink(control["label"], cap, fg="fg-muted"))
-			add("", control["widget"], control)
+			label = marker + control["label"] + ": "
+			add(control, label, [(control["widget"], len(label))], focused)
 			continue
 		if kind == "check":
-			add("", control["widget"], control)
+			add(control, marker, [(control["widget"], 2)], focused)
 			continue
-		# text
-		add(_ink(control["label"], cap, fg="fg-muted"))
-		add("", control["widget"], control)
-		if control["key"] == "editor":
-			rows.append({"line": _ink("     <script filename>", cap,
-									  fg="fg-muted"), "widgets": [],
-						 "focused": False, "control": None})
+		if kind == "text":
+			prefix = marker + control["label"]
+			field = control["widget"]
+			line = prefix + " " * field.width + control["suffix"]
+			add(control, line, [(field, len(prefix))], focused)
+			continue
+		if kind == "history":
+			check, limit = control["widget"], control["limit"]
+			line = (marker + " " * check.width + " [ "
+					+ " " * limit.width + " ]")
+			add(control, line,
+				[(check, 2, focused and control["selected"] == 0),
+				 (limit, 2 + check.width + 3,
+				  focused and control["selected"] == 1)], focused)
+			continue
+		indent = 2
+		widgets = []
+		for position, (_, button) in enumerate(control["buttons"]):
+			widgets.append((button, indent,
+							focused and position == control["selected"]))
+			indent += button.width + 2
+		add(control, marker, widgets, focused)
 	rows.append({"line": "", "widgets": [], "focused": False,
 				 "control": None})
 	if state.get("saved") is False:
@@ -600,10 +634,12 @@ def _paint_panel(canvas, x, y, width, height, title, rows, state, cap,
 	for offset, row in enumerate(rows):
 		if offset + 1 >= height - 1:
 			break
-		for widget, indent in row.get("widgets", []):
+		for entry in row.get("widgets", []):
+			widget, indent = entry[0], entry[1]
+			focus = entry[2] if len(entry) > 2 else row.get("focused", False)
 			widget.x = x + 2 + indent
 			widget.y = y + 1 + offset
-			widget.draw(canvas, focused=row.get("focused", False))
+			widget.draw(canvas, focused=focus)
 			widgets.append((widget, row))
 	return widgets
 
@@ -788,9 +824,8 @@ def _leave_pane(state):
 	return None
 
 
-def _cycle_text(row, token):
+def _cycle_text(widget, token):
 	"""Feed one token to a TextField, beginning the edit on the first key."""
-	widget = row["widget"]
 	if not widget.editing and len(token) == 1 and token.isprintable():
 		widget.begin()
 		widget.value = ""
@@ -804,10 +839,18 @@ def _options_key(state, key):
 	rows = options["rows"]
 	if options.get("editing"):
 		row = rows[options["focus"]]
-		row["widget"].key(key)
+		widget = row["limit"] if row["kind"] == "history" else row["widget"]
+		widget.key(key)
 		if key in ("enter", "esc"):
 			options["editing"] = False
 		return None
+	if key == "esc":
+		_options_reset(state)
+		state["pane"] = "left"
+		state["mode"] = "browse"
+		return None
+	if key == "left":
+		return _back(state)
 	if key in ("up", "down"):
 		step = -1 if key == "up" else 1
 		options["focus"] = (options["focus"] + step) % len(rows)
@@ -818,40 +861,48 @@ def _options_key(state, key):
 		return None
 	row = rows[options["focus"]]
 	kind = row["kind"]
-	if key == "esc":
-		_options_reset(state)
-		state["pane"] = "left"
-		state["mode"] = "browse"
+	if kind == "select":
+		if key in ("enter", "space", "right"):
+			row["widget"].cycle(1)
 		return None
-	if kind == "select" and key == "left":
-		row["widget"].cycle(-1)
-		return None
-	if kind != "select" and key in ("esc", "left"):
-		_options_reset(state)
-		state["pane"] = "left"
-		state["mode"] = "browse"
-		return None
-	if kind == "button":
-		if key in ("enter", "space"):
-			return _options_press(state, row)
+	if kind == "check":
+		if key in ("enter", "space", "right"):
+			row["widget"].toggle()
 		return None
 	if kind == "text":
 		if key in ("enter", "space"):
 			row["widget"].begin()
 			options["editing"] = True
 			return None
-		_cycle_text(row, key)
+		_cycle_text(row["widget"], key)
 		return None
-	if key in ("enter", "space", "right"):
-		row["widget"].key(key)
+	if kind == "history":
+		if key == "right":
+			row["selected"] = (row["selected"] + 1) % 2
+			return None
+		if row["selected"] == 0:
+			if key in ("enter", "space"):
+				row["widget"].toggle()
+			return None
+		if key in ("enter", "space"):
+			row["limit"].begin()
+			options["editing"] = True
+		else:
+			_cycle_text(row["limit"], key)
+		return None
+	if key == "right":
+		row["selected"] = (row["selected"] + 1) % len(row["buttons"])
+	elif key in ("enter", "space"):
+		return _options_press(state, row)
 	return None
 
 
 def _options_press(state, row):
-	"""Run the Save/Revert/Cancel button action."""
-	if row["key"] == "save":
+	"""Run the selected Save/Revert/Cancel button."""
+	action = row["buttons"][row["selected"]][0]
+	if action == "save":
 		_options_save(state)
-	elif row["key"] == "revert":
+	elif action == "revert":
 		_options_reset(state)
 		state["saved"] = None
 	else:
@@ -1047,11 +1098,23 @@ def _right_widget(state, row, widget, x, y):
 			options["focus"] = options["rows"].index(control)
 		except ValueError:
 			pass
-		if control["kind"] == "text":
+		kind = control["kind"]
+		if kind == "text":
 			widget.begin()
 			options["editing"] = True
-		elif control["kind"] == "button":
+		elif kind == "buttons":
+			for position, (_, button) in enumerate(control["buttons"]):
+				if button is widget:
+					control["selected"] = position
 			return _options_press(state, control)
+		elif kind == "history":
+			if widget is control["limit"]:
+				control["selected"] = 1
+				widget.begin()
+				options["editing"] = True
+			else:
+				control["selected"] = 0
+				widget.toggle()
 		else:
 			widget.key("enter")
 		return None
