@@ -56,7 +56,8 @@ This document provides instructions for AI agents working on the `catro-scripts`
       default), `contrast-light` and `contrast-dark` - plus rendering
       properties (header align, border/table/button/scrollbar style, focus,
       zebra). Selection lives in the gitignored `theme.ini` (name + look);
-      `config.ini` keeps only `color.level` and `table.style`. Change them with
+      `config.ini` keeps only `color.level`, `table.style` and the launcher's
+      `[tui] history` list. Change them with
       `theme <name>`, `theme soft|light|dark|toggle`, `theme set <key> <value>`,
       or the full-screen `theme edit` editor. Colours come from the palette so
       every colour level (`16`/`256`/`true`) downgrades automatically.
