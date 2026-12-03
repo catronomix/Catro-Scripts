@@ -32,7 +32,7 @@ if str(Path(__file__).resolve().parent) not in sys.path:
 	sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import tui  # noqa: E402  (import after sys.path setup)
-import sanitize  # noqa: E402
+from scripts.sanitize import __main__ as sanitize  # noqa: E402
 from support import clean_env, module_isolation  # noqa: E402  (test helper, not production)
 
 setUpModule, tearDownModule = module_isolation()

@@ -41,4 +41,3 @@ build/
 dist/
 *.egg-info/
 *.log
-/scripts/

@@ -61,7 +61,7 @@ class AudioSegment:
 # test is main()'s own exit code, not the host's toolchain.
 AUDIOSPLIT_HARNESS = """\
 import sys
-import audiosplit
+from scripts.audiosplit import __main__ as audiosplit
 
 audiosplit.check_ffmpeg = lambda: True
 sys.argv = ["audiosplit.py"] + sys.argv[1:]
@@ -109,7 +109,7 @@ class ExifcopyExitCodesTest(unittest.TestCase):
 			source = Path(td) / "source.jpg"
 			target = Path(td) / "target.jpg"
 
-			proc = run([sys.executable, str(REPO / "exifcopy.py"),
+			proc = run([sys.executable, str(REPO / "scripts" / "exifcopy" / "__main__.py"),
 						str(source), str(target)], cwd=td, env=env)
 			out = text(proc.stdout)
 			self.assertEqual(proc.returncode, 1,
@@ -121,7 +121,7 @@ class ExifcopyExitCodesTest(unittest.TestCase):
 
 			# The source exists now, so the target check is the failing one.
 			source.write_bytes(b"")
-			proc = run([sys.executable, str(REPO / "exifcopy.py"),
+			proc = run([sys.executable, str(REPO / "scripts" / "exifcopy" / "__main__.py"),
 						str(source), str(target)], cwd=td, env=env)
 			out = text(proc.stdout)
 			self.assertEqual(proc.returncode, 1,
@@ -138,7 +138,7 @@ class ExifcopyExitCodesTest(unittest.TestCase):
 			source.write_bytes(b"")
 			target.write_bytes(b"")
 
-			proc = run([sys.executable, str(REPO / "exifcopy.py"),
+			proc = run([sys.executable, str(REPO / "scripts" / "exifcopy" / "__main__.py"),
 						str(source), str(target)], cwd=td, env=env)
 			err = text(proc.stderr)
 			self.assertEqual(proc.returncode, 1,

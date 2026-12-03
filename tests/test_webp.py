@@ -44,7 +44,7 @@ REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
 	sys.path.insert(0, str(REPO))
 
-import webp  # noqa: E402
+from scripts.webp import __main__ as webp  # noqa: E402
 import tui  # noqa: E402
 
 try:
@@ -304,10 +304,11 @@ class AnimationFileTest(TempCase):
 
 	def test_quality_and_lossless_are_mutually_exclusive(self):
 		done = subprocess.run(
-			[sys.executable, str(REPO / "webp.py"),
+			[sys.executable, str(REPO / "scripts" / "webp" / "__main__.py"),
 			 "-q", "80", "--lossless"],
 			cwd=str(self.root), stdin=subprocess.DEVNULL,
-			stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+			stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+			env=dict(os.environ, PYTHONPATH=str(REPO)))
 		self.assertEqual(done.returncode, 2)
 		self.assertIn(b"not allowed with argument", done.stderr)
 
@@ -458,9 +459,9 @@ class ArgumentRulesTest(unittest.TestCase):
 
 	def run_script(self, *arguments):
 		return subprocess.run(
-			[sys.executable, str(REPO / "webp.py")] + list(arguments),
+			[sys.executable, str(REPO / "scripts" / "webp" / "__main__.py")] + list(arguments),
 			stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-			stderr=subprocess.PIPE)
+			stderr=subprocess.PIPE, env=dict(os.environ, PYTHONPATH=str(REPO)))
 
 	def test_fps_and_duration_are_mutually_exclusive(self):
 		done = self.run_script("--fps", "25", "--duration", "40")

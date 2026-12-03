@@ -12,9 +12,20 @@
 3. Run a script with the launcher for your platform:
 
 ```bash
+catro-scripts                         # fullscreen TUI (default)
+catro-scripts -i                      # shaded inline list
 catro-scripts <script> [arguments]    # Windows
 catro-scripts <script> [arguments]    # Linux / macOS
 ```
+
+### Layout
+
+- `catro-scripts.bat`, `catro-scripts.sh`, `cs` and `list.py` are the only
+  entrypoints at the root.
+- `program/` holds the launcher, the list/help views and dispatch.
+- `scripts/<name>/` holds one command per package.
+- `utils/` holds shared helpers and bundled binaries (`ffmpeg`, `ffprobe`).
+- `tui/` is the single presentation library.
 
 Scripts are standard-library first. A few use optional packages (Pillow, pydub, piexif, decord, ffmpeg, git-filter-repo); `catro-scripts installdeps` installs the Python ones, and each script names what it needs in its own help.
 

@@ -37,8 +37,9 @@ class NoBareInputTest(unittest.TestCase):
 	def test_no_bare_input_in_the_five_scripts(self):
 		import ast
 
-		for name in ("netconfig.py", "renamer.py", "randomsorter.py",
-					 "shutdown.py", "keygen.py"):
+		for name in ("scripts/netconfig/__main__.py", "scripts/renamer/__main__.py",
+					 "scripts/randomsorter/__main__.py", "scripts/shutdown/__main__.py",
+					 "scripts/keygen/__main__.py"):
 			with self.subTest(script=name):
 				tree = ast.parse((REPO / name).read_text(encoding="utf-8"))
 				calls = [node for node in ast.walk(tree)
@@ -53,7 +54,7 @@ class ShutdownPromptTest(unittest.TestCase):
 	"""EOF is a quit: the delay prompt must not loop on a closed stdin."""
 
 	def test_closed_stdin_quits_instead_of_reprompting(self):
-		import shutdown
+		from scripts.shutdown import __main__ as shutdown
 
 		with mock.patch.object(tui, "detect", lambda: TTY_TRUE), \
 				mock.patch.object(tui, "init_ansi"), \

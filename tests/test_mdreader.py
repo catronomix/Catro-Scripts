@@ -20,12 +20,12 @@ from pathlib import Path
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
-SCRIPT = REPO / "mdreader.py"
+SCRIPT = REPO / "scripts" / "mdreader" / "__main__.py"
 
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-import mdreader  # noqa: E402  (import after sys.path setup)
+from scripts.mdreader import __main__ as mdreader  # noqa: E402  (import after sys.path setup)
 from support import module_isolation  # noqa: E402  (test helper, not production)
 
 # The palette assertions below describe the three looks, not whatever an
@@ -41,6 +41,7 @@ def run_script(*args):
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
+        env=dict(os.environ, PYTHONPATH=str(REPO)),
         timeout=60,
     )
 
@@ -92,7 +93,7 @@ class MdreaderPreflightTests(unittest.TestCase):
     def test_import_is_side_effect_free(self):
         """`python -S -c "import mdreader"`: no output, no install, exit 0."""
         proc = subprocess.run(
-            [sys.executable, "-S", "-c", "import mdreader"],
+            [sys.executable, "-S", "-c", "from scripts.mdreader import __main__"],
             cwd=str(REPO),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,

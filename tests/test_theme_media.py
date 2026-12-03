@@ -30,6 +30,11 @@ from unittest import mock
 REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
 	sys.path.insert(0, str(REPO))
+
+
+def script_path(name):
+	"""Resolve a script id to its package `__main__.py` in the new layout."""
+	return REPO / "scripts" / Path(name).stem / "__main__.py"
 if str(Path(__file__).resolve().parent) not in sys.path:
 	sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -47,13 +52,13 @@ CHROME_CALLS = ("tui.header(", "tui.panel(", "tui.rule(", "tui.field(",
 # --- Probes: one per script, driving only its chrome-producing path ----------
 
 def probe_audiosplit(cap):
-	import audiosplit
+	from scripts.audiosplit import __main__ as audiosplit
 	with mock.patch.object(tui, "ask_int", return_value=None):
 		audiosplit.interactive_codec_menu(cap)
 
 
 def probe_image_resizer(cap):
-	import image_resizer
+	from scripts.image_resizer import __main__ as image_resizer
 	cwd = os.getcwd()
 	with tempfile.TemporaryDirectory() as td:
 		os.chdir(td)
@@ -65,14 +70,14 @@ def probe_image_resizer(cap):
 
 
 def probe_image_generator(cap):
-	import image_generator
+	from scripts.image_generator import __main__ as image_generator
 	# A blank colour is rejected before pillow is touched.
 	with mock.patch.object(tui, "ask_text", return_value=""):
 		image_generator.generate_colored_images(cap)
 
 
 def probe_ts_setup(cap):
-	import ts_setup
+	from scripts.ts_setup import __main__ as ts_setup
 	argv = sys.argv
 	sys.argv = ["ts_setup.py"]
 	try:
@@ -86,12 +91,12 @@ def probe_ts_setup(cap):
 
 
 def probe_getaudio(cap):
-	import getaudio
+	from scripts.getaudio import __main__ as getaudio
 	getaudio.main([])
 
 
 def probe_exifcopy(cap):
-	import exifcopy
+	from scripts.exifcopy import __main__ as exifcopy
 	with mock.patch.dict(sys.modules, {"piexif": mock.MagicMock()}):
 		try:
 			exifcopy.copy_exif("missing_source.jpg", "missing_target.jpg",
@@ -101,12 +106,12 @@ def probe_exifcopy(cap):
 
 
 def probe_timecopy(cap):
-	import timecopy
+	from scripts.timecopy import __main__ as timecopy
 	timecopy.copy_metadata("missing_source.jpg", "missing_target.jpg", cap=cap)
 
 
 def probe_randomsorter(cap):
-	import randomsorter
+	from scripts.randomsorter import __main__ as randomsorter
 	with tempfile.TemporaryDirectory() as td:
 		randomsorter.distribute_files(td, [], None, True, "batch", False, 12,
 									  False, cap)
@@ -217,7 +222,7 @@ class ChromeSourceTests(unittest.TestCase):
 	def test_each_script_calls_a_chrome_helper(self):
 		for name, _probe in PROBES:
 			with self.subTest(script=name):
-				source = (REPO / name).read_text(encoding="utf-8")
+				source = script_path(name).read_text(encoding="utf-8")
 				self.assertTrue(any(call in source for call in CHROME_CALLS),
 								"{} renders no shared page chrome".format(name))
 				self.assertNotIn("\\033", source,

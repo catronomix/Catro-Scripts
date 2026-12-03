@@ -51,14 +51,14 @@ LIST_HEADER = "ID\tScript Name\tSize\tDescription"
 
 # Scripts that must refuse a non-interactive terminal with exit code 2.
 TTY_SCRIPTS = (
-	"keygen.py",
-	"screensaver.py",
-	"fakeserver.py",
-	"mdreader.py",
-	"jsonl_monitor.py",
-	"image_generator.py",
-	"image_resizer.py",
-	"ts_setup.py",
+	"keygen",
+	"screensaver",
+	"fakeserver",
+	"mdreader",
+	"jsonl_monitor",
+	"image_generator",
+	"image_resizer",
+	"ts_setup",
 )
 
 # Matches either quoting style of the __main__ guard; a source-scan test that
@@ -86,6 +86,9 @@ def child_env(**overrides):
 	env = clean_env()
 	if _pycache_dir is not None:
 		env["PYTHONPYCACHEPREFIX"] = _pycache_dir.name
+	# Scripts now live in packages under scripts/; make the checkout importable
+	# for a `python scripts/<id>/__main__.py` run from any cwd.
+	env["PYTHONPATH"] = str(REPO)
 	env.update(overrides)
 	return env
 
@@ -113,8 +116,8 @@ def text(raw):
 
 
 def scripts():
-	"""Every top-level Python script, sorted for deterministic reporting."""
-	return sorted(REPO.glob("*.py"))
+	"""Every script package's `__main__.py`, sorted for deterministic reporting."""
+	return sorted((REPO / "scripts").glob("*/__main__.py"))
 
 
 def source(path):
@@ -162,15 +165,16 @@ class SmokeTests(unittest.TestCase):
 		"""Top-level modules must import cleanly (no side effects at import)."""
 		failures = []
 		for path in scripts():
-			# mdreader.py may pip-install windows-curses on import; the suite
+			# mdreader may pip-install windows-curses on import; the suite
 			# must never install packages, so it is covered by the --help and
 			# tty tests instead.
-			if path.name == "mdreader.py":
+			if path.parent.name == "mdreader":
 				continue
-			proc = run([sys.executable, "-c", "import " + path.stem], cwd=REPO)
+			proc = run([sys.executable, "-c",
+						"import scripts.%s.__main__" % path.parent.name], cwd=REPO)
 			if proc.returncode != 0:
 				failures.append("{} (rc={}): {}".format(
-					path.name, proc.returncode, text(proc.stderr).strip()[-800:]))
+					path.parent.name, proc.returncode, text(proc.stderr).strip()[-800:]))
 		self.assertEqual(failures, [], "modules failed to import:\n" +
 						 "\n".join(failures))
 
@@ -180,29 +184,29 @@ class SmokeTests(unittest.TestCase):
 			path for path in scripts()
 			if "argparse.ArgumentParser" in source(path) and MAIN_GUARD.search(source(path))
 		]
-		names = {path.name for path in candidates}
+		names = {path.parent.name for path in candidates}
 		# Guard against a vacuous pass if the source scan ever stops matching.
-		self.assertIn("sanitize.py", names,
-					  "sanitize.py has argparse but was not detected")
+		self.assertIn("sanitize", names,
+					  "sanitize has argparse but was not detected")
 		self.assertGreaterEqual(len(names), 10,
 								"argparse discovery collapsed: {}".format(sorted(names)))
 		for path in candidates:
-			with self.subTest(script=path.name), tempfile.TemporaryDirectory() as td:
+			with self.subTest(script=path.parent.name), tempfile.TemporaryDirectory() as td:
 				# Run outside the repo: --help must not depend on the cwd.
 				proc = run([sys.executable, str(path), "--help"], cwd=td)
 				both = (text(proc.stdout) + text(proc.stderr)).lower()
 				self.assertEqual(proc.returncode, 0,
 								 "{} --help exited {}\n{}".format(
-									 path.name, proc.returncode, failure_detail(proc)))
+									 path.parent.name, proc.returncode, failure_detail(proc)))
 				self.assertIn("usage:", both,
 							  "{} --help printed no usage line:\n{}".format(
-								  path.name, failure_detail(proc)))
+								  path.parent.name, failure_detail(proc)))
 
 	def test_tty_preflight_exit_2(self):
 		"""Interactive tools must refuse a piped stdin instead of crashing."""
 		for name in TTY_SCRIPTS:
 			with self.subTest(script=name):
-				if name == "mdreader.py":
+				if name == "mdreader":
 					# mdreader imports curses + rich and tries to pip-install a
 					# missing one, which hangs in an offline container: only
 					# exercise it where both are already importable.
@@ -210,7 +214,8 @@ class SmokeTests(unittest.TestCase):
 					if probe.returncode != 0:
 						self.skipTest("mdreader.py needs curses and rich: " +
 									  failure_detail(probe))
-				proc = run([sys.executable, str(REPO / name)])
+				proc = run([sys.executable,
+							str(REPO / "scripts" / name / "__main__.py")])
 				stderr = text(proc.stderr)
 				self.assertEqual(proc.stdout, b"",
 								 "{} wrote to stdout before refusing: {!r}".format(
@@ -235,11 +240,12 @@ class SmokeTests(unittest.TestCase):
 			"spec = importlib.util.spec_from_file_location('listmod', sys.argv[1])\n"
 			"mod = importlib.util.module_from_spec(spec)\n"
 			"spec.loader.exec_module(mod)\n"
-			"mod.get_description = lambda _path: 'caf\\u00e9 unencodable'\n"
-			"mod.list_scripts()\n"
+			"mod.scan.get_description = lambda _path: 'caf\\u00e9 unencodable'\n"
+			"sys.exit(mod.main([]))\n"
 		)
 		env = child_env(PYTHONIOENCODING="ascii", PYTHONUTF8="0")
-		proc = run([sys.executable, "-c", code, str(REPO / "list.py")], env=env)
+		proc = run([sys.executable, "-c", code,
+					str(REPO / "program" / "views_list.py")], env=env)
 		self.assertNotEqual(proc.returncode, 0,
 							"list.py exited 0 after failing to encode a cell:\n{}".format(
 								failure_detail(proc)))
@@ -304,8 +310,8 @@ class SmokeTests(unittest.TestCase):
 			footer = next(index for index, line in enumerate(records)
 						  if line.startswith("Total scripts found:"))
 			records = records[:footer]
-			expected = len([path for path in REPO.glob("*.py")
-							if path.name != "list.py"])
+			expected = len([path for path in (REPO / "scripts").glob("*/__main__.py")
+							if path.parent.name != "list"])
 			self.assertEqual(len(records), expected,
 							 "piped list emitted {} records, expected {}\n{}".format(
 								 len(records), expected, out[:400]))
@@ -399,10 +405,14 @@ class SmokeTests(unittest.TestCase):
 			target = Path(td)
 			# alias.py writes next to itself, so run a copy from a temp dir to
 			# keep the repository untouched.
-			shutil.copy2(str(REPO / "alias.py"), str(target / "alias.py"))
-			# alias.py renders through the sibling `tui` package, so a copy
-			# taken out of the checkout has to carry the library with it.
+			shutil.copy2(str(REPO / "scripts" / "alias" / "__main__.py"),
+						 str(target / "alias.py"))
+			# alias.py renders through the sibling `tui` package and imports
+			# the shared `utils` helpers, so a copy taken out of the checkout
+			# has to carry both libraries with it.
 			shutil.copytree(REPO / "tui", target / "tui",
+							ignore=shutil.ignore_patterns("__pycache__"))
+			shutil.copytree(REPO / "utils", target / "utils",
 							ignore=shutil.ignore_patterns("__pycache__"))
 			# The shipped theme document is part of that library.
 			shutil.copytree(REPO / "themes", target / "themes")
@@ -436,7 +446,8 @@ class SmokeTests(unittest.TestCase):
 						 "README still documents the removed extractframe script")
 		self.assertIn("3.11", readme, "README no longer states the 3.11+ baseline")
 		self.assertIn("`action`", readme, "README does not document the action macro runner")
-		self.assertTrue((REPO / "keygen.py").is_file(), "keygen.py is missing")
+		self.assertTrue((REPO / "scripts" / "keygen" / "__main__.py").is_file(),
+						"keygen script is missing")
 		self.assertIn("`keygen`", readme, "README has no keygen bullet")
 
 	def test_exifcopy_missing_dependency_is_friendly(self):
@@ -446,11 +457,12 @@ class SmokeTests(unittest.TestCase):
 			# that raises on import, which shadows any real installation.
 			(Path(td) / "piexif.py").write_text('raise ImportError("simulated")\n',
 												encoding="utf-8")
-			env = child_env(PYTHONPATH=str(Path(td)))
+			env = child_env(PYTHONPATH=os.pathsep.join([str(Path(td)), str(REPO)]))
 
 			# A real run: two arguments so the usage guard passes and the copy
 			# path is the one that discovers the missing dependency.
-			proc = run([sys.executable, str(REPO / "exifcopy.py"),
+			proc = run([sys.executable,
+						str(REPO / "scripts" / "exifcopy" / "__main__.py"),
 						"missing_src.jpg", "missing_dst.jpg"], env=env)
 			both = text(proc.stdout) + text(proc.stderr)
 			self.assertEqual(proc.returncode, 1,
@@ -464,7 +476,8 @@ class SmokeTests(unittest.TestCase):
 							 "exifcopy crashed instead of reporting:\n{}".format(both[-1200:]))
 
 			# The usage path must never require the dependency.
-			proc = run([sys.executable, str(REPO / "exifcopy.py")], env=env)
+			proc = run([sys.executable,
+						str(REPO / "scripts" / "exifcopy" / "__main__.py")], env=env)
 			both = text(proc.stdout) + text(proc.stderr)
 			self.assertIn("Usage:", both,
 						  "exifcopy lost its usage text without piexif:\n{}".format(both[-1200:]))

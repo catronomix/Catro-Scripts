@@ -47,7 +47,7 @@ if str(Path(__file__).resolve().parent) not in sys.path:
 	sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import tui  # noqa: E402  (import after sys.path setup)
-import keygen  # noqa: E402  (imported for its picker marker)
+from scripts.keygen import __main__ as keygen  # noqa: E402  (picker marker)
 from support import clean_env, module_isolation  # noqa: E402  (test helper, not production)
 
 setUpModule, tearDownModule = module_isolation()
@@ -99,33 +99,48 @@ class NoPrivateAnsiTest(unittest.TestCase):
 	# Phase A scripts plus every Phase B script (seven crunch groups). Adding a
 	# script here is the price of moving it onto tui/: the gate below is what
 	# keeps a private escape sequence from creeping back in.
-	MIGRATED = ("list.py", "help.py", "action.py", "count.py",
-				"oc.py", "oc_volta.py", "sanitize.py", "screensaver.py",
+	MIGRATED = (
+				"program/__main__.py", "program/views_list.py",
+				"program/views_help.py",
+				"scripts/action/__main__.py", "scripts/count/__main__.py",
+				"scripts/oc/__main__.py", "scripts/oc_volta/__main__.py",
+				"scripts/sanitize/__main__.py",
+				"scripts/screensaver/__main__.py",
 				# B1 interactive
-				"keygen.py", "fakeserver.py",
+				"scripts/keygen/__main__.py", "scripts/fakeserver/__main__.py",
 				# B2 jsonl
-				"jsonl_monitor.py",
+				"scripts/jsonl_monitor/__main__.py",
 				# B3 curses
-				"mdreader.py",
+				"scripts/mdreader/__main__.py",
 				# B4 video
-				"videofade.py", "videoframes.py", "videojoin.py",
-				"videoloop.py", "videomux.py", "videotweak.py",
+				"scripts/videofade/__main__.py",
+				"scripts/videoframes/__main__.py",
+				"scripts/videojoin/__main__.py",
+				"scripts/videoloop/__main__.py",
+				"scripts/videomux/__main__.py",
+				"scripts/videotweak/__main__.py",
 				# B5 media
-				"image_resizer.py", "audiosplit.py", "image_generator.py",
-				"ts_setup.py", "webp.py",
+				"scripts/image_resizer/__main__.py",
+				"scripts/audiosplit/__main__.py",
+				"scripts/image_generator/__main__.py",
+				"scripts/ts_setup/__main__.py", "scripts/webp/__main__.py",
 				# B6 system/net
-				"netconfig.py", "gitpush.py", "ts_export.py",
-				"venvreplicator.py",
+				"scripts/netconfig/__main__.py", "scripts/gitpush/__main__.py",
+				"scripts/ts_export/__main__.py",
+				"scripts/venvreplicator/__main__.py",
 				# B7 file tools
-				"renamer.py", "alias.py", "newfile.py", "getaudio.py",
-				"exifcopy.py", "timecopy.py", "randomsorter.py",
-				"shutdown.py", "installdeps.py",
+				"scripts/renamer/__main__.py", "scripts/alias/__main__.py",
+				"scripts/newfile/__main__.py", "scripts/getaudio/__main__.py",
+				"scripts/exifcopy/__main__.py", "scripts/timecopy/__main__.py",
+				"scripts/randomsorter/__main__.py",
+				"scripts/shutdown/__main__.py",
+				"scripts/installdeps/__main__.py",
 				# B8 speech/reader
-				"readerbox.py",
+				"scripts/readerbox/__main__.py",
 				# B9 service dashboard
-				"services.py",
+				"scripts/services/__main__.py",
 				# the theme command (delegates to tui.__main__)
-				"theme.py")
+				"scripts/theme/__main__.py")
 
 	def test_migrated_scripts_have_no_private_ansi(self):
 		for name in self.MIGRATED:
@@ -172,14 +187,26 @@ class ThemedOutputTest(unittest.TestCase):
 	# see it. This is one explicit tuple rather than a silent skip: a test
 	# checks each name really is that delegate, so the exemption cannot be
 	# reused for a script that grows its own output.
-	DELEGATES = ("theme.py",)
+	DELEGATES = ("scripts/theme/__main__.py",)
+
+	# Entrypoints that only hand off to the program layer. `list.py` keeps the
+	# documented `python list.py` verify command alive; `scripts/list` and
+	# `scripts/help` are the dispatch targets for those two views.
+	ENTRYPOINTS = ("list.py", "scripts/list/__main__.py",
+				   "scripts/help/__main__.py")
+
+	# Program plumbing, not a command page: no user-facing output of its own.
+	PROGRAM_INTERNALS = ("program/__init__.py", "program/dispatch.py")
 
 	# Full-screen engines: they own the whole screen (curses, the alternate
 	# screen or the plugin canvas) and paint their frame from the palette, so
 	# the inline page helper is the wrong seam. mdreader is pinned instead by
 	# tests/test_mdreader.py::test_chrome_pairs_are_palette_roles.
-	SCREEN_RENDERERS = ("fakeserver.py", "jsonl_monitor.py", "mdreader.py",
-						"readerbox.py", "screensaver.py")
+	SCREEN_RENDERERS = ("scripts/fakeserver/__main__.py",
+						"scripts/jsonl_monitor/__main__.py",
+						"scripts/mdreader/__main__.py",
+						"scripts/readerbox/__main__.py",
+						"scripts/screensaver/__main__.py")
 
 	def uses_chrome(self, name):
 		source = (REPO / name).read_text(encoding="utf-8")
@@ -187,9 +214,19 @@ class ThemedOutputTest(unittest.TestCase):
 
 	def test_migrated_covers_every_script(self):
 		# The gate is only honest if the list it walks is the whole set: a new
-		# root script that is missing from MIGRATED would escape both checks.
-		scripts = {path.name for path in REPO.glob("*.py")}
-		self.assertEqual(scripts - set(NoPrivateAnsiTest.MIGRATED), set(),
+		# command that is missing from MIGRATED would escape both checks. The
+		# layout is program/*.py plus scripts/<name>/__main__.py plus the thin
+		# root entrypoints.
+		found = {path.relative_to(REPO).as_posix()
+				 for path in REPO.glob("program/*.py")}
+		found |= {path.relative_to(REPO).as_posix()
+				  for path in REPO.glob("scripts/*/__main__.py")}
+		found |= {name for name in self.ENTRYPOINTS if (REPO / name).is_file()}
+		found |= {name for name in self.PROGRAM_INTERNALS
+				  if (REPO / name).is_file()}
+		tracked = (set(NoPrivateAnsiTest.MIGRATED) | set(self.ENTRYPOINTS)
+				   | set(self.PROGRAM_INTERNALS))
+		self.assertEqual(found - tracked, set(),
 						 "new scripts must be added to MIGRATED (and themed)")
 
 	def test_skip_lists_stay_inside_migrated(self):
@@ -206,6 +243,13 @@ class ThemedOutputTest(unittest.TestCase):
 			for second in search[index + 1:]:
 				self.assertEqual(first & second, set(),
 								 "a script is exempt twice")
+
+	def test_entrypoints_only_hand_off_to_the_program_layer(self):
+		for name in self.ENTRYPOINTS:
+			source = (REPO / name).read_text(encoding="utf-8")
+			self.assertIn("from program.", source,
+						  "{} is exempted as an entrypoint but no longer "
+						  "delegates to the program layer".format(name))
 
 	def test_delegates_are_really_pure_delegates(self):
 		# The exemption says "the page is in tui/__main__, not here". If one of
@@ -265,7 +309,7 @@ class ActionInitAnsiTest(unittest.TestCase):
 	"""
 
 	def test_main_inits_ansi_once_before_first_detect(self):
-		import action as action_module
+		from scripts.action import __main__ as action_module
 		events = []
 		real_detect = tui.detect
 
@@ -312,7 +356,7 @@ class ScreensaverMenuTest(unittest.TestCase):
 			return self._buffer.getvalue()
 
 	def setUp(self):
-		import screensaver as module
+		from scripts.screensaver import __main__ as module
 		self.screensaver = module
 
 	def test_step_wraps_up_and_down(self):

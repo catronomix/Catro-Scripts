@@ -31,6 +31,11 @@ from support import clean_env  # noqa: E402  (test helper, not production)
 VIDEO_SCRIPTS = ("videofade.py", "videoframes.py", "videojoin.py",
 				 "videoloop.py", "videomux.py", "videotweak.py")
 
+
+def script_path(name):
+	"""Resolve a script id to its package `__main__.py` in the new layout."""
+	return REPO / "scripts" / Path(name).stem / "__main__.py"
+
 # argparse argv that lands on an error/notice path without touching a video.
 PLAIN_ARGS = {
 	"videofade.py": ["missing-video.mp4"],
@@ -48,6 +53,7 @@ def child_env():
 	"""Colour switches scrubbed; output pinned to UTF-8 for the child."""
 	env = clean_env()
 	env["PYTHONIOENCODING"] = "utf-8"
+	env["PYTHONPATH"] = str(REPO)
 	return env
 
 
@@ -57,7 +63,7 @@ class NoPrivateAnsiTest(unittest.TestCase):
 	def test_no_private_escape_sequence(self):
 		for name in VIDEO_SCRIPTS:
 			with self.subTest(script=name):
-				source = (REPO / name).read_text(encoding="utf-8")
+				source = script_path(name).read_text(encoding="utf-8")
 				self.assertNotIn("\\033", source,
 								 "{} still hardcodes an escape sequence".format(name))
 				self.assertNotIn("\\x1b", source,
@@ -71,7 +77,7 @@ class PlainPipeOutputTest(unittest.TestCase):
 
 	def run_script(self, name, args):
 		return subprocess.run(
-			[sys.executable, "-B", str(REPO / name), *args],
+			[sys.executable, "-B", str(script_path(name)), *args],
 			cwd=str(REPO),
 			env=child_env(),
 			stdin=subprocess.DEVNULL,
@@ -109,7 +115,7 @@ class PlainPipeOutputTest(unittest.TestCase):
 		for name in VIDEO_SCRIPTS:
 			with self.subTest(script=name):
 				proc = subprocess.run(
-					[sys.executable, "-B", "-c", code, str(REPO / name)],
+					[sys.executable, "-B", "-c", code, str(script_path(name))],
 					cwd=str(REPO),
 					env=child_env(),
 					stdin=subprocess.DEVNULL,
@@ -131,7 +137,7 @@ class CapabilityHandoffTest(unittest.TestCase):
 							   isatty=True, plain=False, reason="test")
 
 	def test_ffmpeg_notice_follows_the_capabilities(self):
-		import videoframes
+		from scripts.videoframes import __main__ as videoframes
 		plain = videoframes.get_ffmpeg_instructions(self.plain_cap)
 		styled = videoframes.get_ffmpeg_instructions(self.tty_cap)
 		self.assertNotIn("\x1b", plain)

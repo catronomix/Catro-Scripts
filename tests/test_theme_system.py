@@ -36,6 +36,11 @@ from support import clean_env  # noqa: E402  (test helper, not production)
 
 TIMEOUT = 60
 
+
+def script_path(name):
+	"""Resolve a script id to its package `__main__.py` in the new layout."""
+	return REPO / "scripts" / Path(name).stem / "__main__.py"
+
 BOX_GLYPHS = "\u2500\u2502\u250c\u2510\u2514\u2518\u251c\u2524\u252c\u2534\u253c"
 
 # (script, argv, marker that must reach both the styled and the plain output)
@@ -56,9 +61,9 @@ def run_probe(script, argv, cwd, env, stdin_text=None):
 	kwargs = {"input": stdin_text} if stdin_text is not None else {
 		"stdin": subprocess.DEVNULL}
 	return subprocess.run(
-		[sys.executable, str(REPO / script), *argv],
+		[sys.executable, str(script_path(script)), *argv],
 		cwd=str(cwd),
-		env=env,
+		env=dict(env, PYTHONPATH=str(REPO)),
 		stdout=subprocess.PIPE,
 		stderr=subprocess.PIPE,
 		timeout=TIMEOUT,

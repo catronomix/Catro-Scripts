@@ -32,7 +32,7 @@ if str(TESTS) not in sys.path:
 	sys.path.append(str(TESTS))
 
 import tui  # noqa: E402  (import after sys.path setup)
-import videotweak  # noqa: E402
+from scripts.videotweak import __main__ as videotweak  # noqa: E402
 
 TTY = tui.Capabilities(level="true", unicode=True, width=72, isatty=True,
 					   plain=False, reason="test")

@@ -36,32 +36,23 @@ if not defined PY_CMD (
     exit /b 9009
 )
 
-:: Check if an argument was provided
-if "%~1"=="" (
-    echo %C_BOLD%%C_HEADER%============================================================%C_RESET%
-    echo                %C_BOLD%CATRO SCRIPTS SETUP ^& USAGE%C_RESET%
-    echo %C_BOLD%%C_HEADER%============================================================%C_RESET%
-    echo %C_YELLOW%SETUP:%C_RESET%
-    echo 1. Ensure this folder is in your Windows PATH variable.
-    echo    %C_CYAN%Current Folder:%C_RESET% %SCRIPT_DIR%
-    echo.
-    echo %C_YELLOW%USAGE:%C_RESET%
-    echo %C_BOLD%catro-scripts%C_RESET% [script_name] [arguments]
-    echo.
-    echo %C_YELLOW%EXAMPLES:%C_RESET%
-    echo %C_GREEN%catro-scripts randomsorter 10 5 --ext .png%C_RESET%
-    echo %C_GREEN%catro-scripts list%C_RESET%
-    echo %C_BOLD%%C_HEADER%============================================================%C_RESET%
-    
-    :: Use the list utility if it exists to show available scripts
-    if exist "%SCRIPT_DIR%list.py" (
-        %PY_CMD% "%SCRIPT_DIR%list.py"
-    ) else (
-        echo %C_CYAN%Available scripts in folder:%C_RESET%
-        dir /b "%SCRIPT_DIR%*.py"
-    )
-    exit /b 0
+:: Put the checkout on PYTHONPATH so scripts and the launcher resolve `tui` and
+:: `utils` from any working directory.
+if defined PYTHONPATH (
+    set "PYTHONPATH=%SCRIPT_DIR%;%PYTHONPATH%"
+) else (
+    set "PYTHONPATH=%SCRIPT_DIR%"
 )
+
+:: No argument: the fullscreen TUI is the default. A leading "-" is a launcher
+:: flag (-i / --interactive), not a script name.
+::
+:: These two cases jump to a top-level label instead of calling inside the
+:: parenthesised block: `%errorlevel%` there would be expanded when the block is
+:: parsed, before the child runs, so the child's exit code would be lost.
+if "%~1"=="" goto :run_launcher
+set "FIRST_ARG=%~1"
+if "%FIRST_ARG:~0,1%"=="-" goto :run_launcher
 
 :: Check for action shorthand '.' to invoke the action script with a 'run' command.
 if not "%~1"=="." goto :not_dot
@@ -72,11 +63,11 @@ goto :collect
 :not_dot
 set "MODE=script"
 set "SCRIPT_NAME=%~1"
-set "FULL_PATH=%SCRIPT_DIR%%SCRIPT_NAME%.py"
+set "FULL_PATH=%SCRIPT_DIR%scripts\%SCRIPT_NAME%\__main__.py"
 
-:: Check if the .py file exists
+:: Check if the script package exists
 if not exist "%FULL_PATH%" (
-    echo %C_RED%Error: Script "%SCRIPT_NAME%.py" not found in %SCRIPT_DIR%%C_RESET%
+    echo %C_RED%Error: Script "%SCRIPT_NAME%" not found in %SCRIPT_DIR%scripts%C_RESET%
     exit /b 1
 )
 
@@ -113,5 +104,12 @@ if "%MODE%"=="action" goto :run_action
 exit /b %errorlevel%
 
 :run_action
-%PY_CMD% "%SCRIPT_DIR%action.py" run %ARGS%
+%PY_CMD% "%SCRIPT_DIR%scripts\action\__main__.py" run %ARGS%
+exit /b %errorlevel%
+
+:: No script name, or a launcher flag: hand the whole argument list to the
+:: Python launcher. Reached only by goto, so this exit is top-level and its
+:: `%errorlevel%` is the child's real code.
+:run_launcher
+%PY_CMD% -m program %*
 exit /b %errorlevel%

@@ -156,7 +156,7 @@ class PaintTests(unittest.TestCase):
 
 class MdreaderCarriageTests(unittest.TestCase):
 	def _mdreader(self):
-		import mdreader
+		from scripts.mdreader import __main__ as mdreader
 		return mdreader
 
 	def test_a_link_segment_carries_its_target(self):
@@ -194,7 +194,7 @@ class RenderWiringTests(unittest.TestCase):
 	"""The reader's paint: curses draws visible cells, the link is overlaid."""
 
 	def _paint(self, raw, supported=True):
-		import mdreader
+		from scripts.mdreader import __main__ as mdreader
 
 		stdscr = mock.Mock()
 		stdscr.getmaxyx.return_value = (30, 60)

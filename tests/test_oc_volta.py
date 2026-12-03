@@ -33,7 +33,7 @@ for entry in (str(REPO), str(TESTS)):
 	if entry not in sys.path:
 		sys.path.insert(0, entry)
 
-import oc_volta  # noqa: E402  (import after sys.path setup)
+from scripts.oc_volta import __main__ as oc_volta  # noqa: E402  (import after sys.path setup)
 import tui  # noqa: E402
 
 

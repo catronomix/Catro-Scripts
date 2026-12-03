@@ -27,9 +27,9 @@ from support import clean_env  # noqa: E402  (test helper, not production)
 # (script, argv tail) for every command that prints a table.
 PIPE_CASES = [
 	("list.py", []),
-	("count.py", ["."]),
-	("help.py", ["list"]),
-	("action.py", ["list"]),
+	("scripts/count/__main__.py", ["."]),
+	("scripts/help/__main__.py", ["list"]),
+	("scripts/action/__main__.py", ["list"]),
 ]
 
 
@@ -41,6 +41,7 @@ def child_env(**overrides):
 	# The tables use box-drawing characters; a cp1252 console codepage would
 	# turn these into UnicodeEncodeError, which is a different bug.
 	env["PYTHONIOENCODING"] = "utf-8"
+	env["PYTHONPATH"] = str(REPO)
 	env.update(overrides)
 	return env
 
@@ -178,10 +179,11 @@ class NonPipeFailureTests(unittest.TestCase):
 			"def boom(_path):\n"
 			"    raise OSError('simulated scan failure')\n"
 			"os.listdir = boom\n"
-			"mod.list_scripts()\n"
+			"sys.exit(mod.main([]))\n"
 		)
 		result = subprocess.run(
-			[sys.executable, "-c", code, str(REPO / "list.py")],
+			[sys.executable, "-c", code,
+			 str(REPO / "program" / "views_list.py")],
 			cwd=str(REPO),
 			env=child_env(PYTHONIOENCODING="utf-8"),
 			stdin=subprocess.DEVNULL,
@@ -200,11 +202,12 @@ class NonPipeFailureTests(unittest.TestCase):
 			"spec = importlib.util.spec_from_file_location('listmod', sys.argv[1])\n"
 			"mod = importlib.util.module_from_spec(spec)\n"
 			"spec.loader.exec_module(mod)\n"
-			"mod.get_description = lambda _path: 'caf\\u00e9 unencodable'\n"
-			"mod.list_scripts()\n"
+			"mod.scan.get_description = lambda _path: 'caf\\u00e9 unencodable'\n"
+			"sys.exit(mod.main([]))\n"
 		)
 		result = subprocess.run(
-			[sys.executable, "-c", code, str(REPO / "list.py")],
+			[sys.executable, "-c", code,
+			 str(REPO / "program" / "views_list.py")],
 			cwd=str(REPO),
 			env=child_env(PYTHONIOENCODING="ascii", PYTHONUTF8="0"),
 			stdin=subprocess.DEVNULL,
