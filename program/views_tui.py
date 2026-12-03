@@ -266,6 +266,11 @@ def _ink(text, cap, *, fg="fg", bold=False):
 	return tui.style(text, fg=fg, bg="bg-inside", bold=bold, cap=cap)
 
 
+def _runs_immediately(item):
+	"""A script/action with no arguments runs straight from the browse pane."""
+	return item["kind"] in ("script", "action") and not item["args"]
+
+
 def _browse_rows(item, width, cap):
 	"""Description, usage, args and command lines for one script/action."""
 	rows = []
@@ -289,6 +294,11 @@ def _browse_rows(item, width, cap):
 		rows.append(_ink("COMMAND", cap, fg="header-fg", bold=True))
 		for line in tui.wrap(command, max(1, width - 6)):
 			rows.append(_ink(line, cap, fg="fg-accent"))
+		if _runs_immediately(item):
+			rows.append("")
+			rows.append(tui.status(
+				"info", "No arguments: ENTER runs immediately.",
+				width=width - 6, bg="bg-inside", cap=cap))
 	return rows
 
 
@@ -733,10 +743,12 @@ def _move_history(state, step):
 		state["history"])
 
 
-def _activate(state):
+def _activate(state, direct=False):
 	item = state["items"][state["focus"]]
 	kind = item["kind"]
 	if kind in ("script", "action"):
+		if direct and _runs_immediately(item):
+			return ("run", kind, item["id"], [])
 		state["mode"] = "args"
 		state["pane"] = "right"
 		state["args"] = None
@@ -926,7 +938,7 @@ def _browse_key(state, key):
 				"script", "action", "history", "options") else None
 		return None
 	if key in ("enter", "space"):
-		return _activate(state) if pane == "left" else None
+		return _activate(state, direct=True) if pane == "left" else None
 	if key == "right":
 		state["pane"] = "right"
 		if state["items"][state["focus"]]["kind"] in (
