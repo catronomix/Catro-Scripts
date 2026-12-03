@@ -18,7 +18,6 @@ Requirements:
 
 import os
 import sys
-import platform
 import subprocess
 import argparse
 import fnmatch
@@ -40,17 +39,7 @@ FORBIDDEN_EXTENSIONS = (
 # argument errors work on machines without pydub installed.
 AudioSegment = None
 
-from utils.paths import REPO_ROOT
-
-def get_bin_path(name):
-	"""Returns the path to a binary, prioritizing the script's directory."""
-	script_dir = os.path.join(REPO_ROOT, "utils")
-	local_path = os.path.join(script_dir, name)
-	if platform.system().lower() == "windows" and not local_path.lower().endswith(".exe"):
-		local_path += ".exe"
-	if os.path.exists(local_path) and os.access(local_path, os.X_OK):
-		return local_path
-	return name
+from utils.bins import get_bin_path
 
 FFMPEG_BIN = get_bin_path("ffmpeg")
 

@@ -20,8 +20,8 @@ Flags:
 Note: If audio files are provided as input, the -c flag is automatically implied.
 
 Requirements:
-	- ffmpeg and ffprobe must be available: in the system PATH, or placed next
-	  to this script (getaudio.py).
+	- ffmpeg and ffprobe must be available: in the system PATH, or placed in
+	  the shared utils/ folder.
 
 Exit status:
 	0 = every requested file was processed.
@@ -41,17 +41,7 @@ VIDEO_EXTENSIONS = {'.mp4', '.mkv', '.avi', '.mov', '.flv', '.wmv', '.webm', '.m
 AUDIO_EXTENSIONS = {'.mp3', '.wav', '.aac', '.flac', '.m4a', '.ogg', '.opus', '.wma'}
 ALL_EXTENSIONS = VIDEO_EXTENSIONS.union(AUDIO_EXTENSIONS)
 
-from utils.paths import REPO_ROOT
-
-def get_bin_path(name):
-    """Returns the path to a binary, prioritizing the script's directory."""
-    script_dir = os.path.join(REPO_ROOT, "utils")
-    local_path = os.path.join(script_dir, name)
-    if os.name == 'nt' and not local_path.lower().endswith('.exe'):
-        local_path += '.exe'
-    if os.path.exists(local_path) and os.access(local_path, os.X_OK):
-        return local_path
-    return name
+from utils.bins import get_bin_path
 
 FFMPEG_BIN = get_bin_path('ffmpeg')
 FFPROBE_BIN = get_bin_path('ffprobe')
@@ -72,7 +62,7 @@ def check_requirements(cap=None):
     if not missing:
         return True
     print(tui.status("error", f"Error: {' and '.join(missing)} not installed or not found. "
-                    "Place the binary in the script folder or add it to PATH.",
+                    "Place the binary in the utils folder or add it to PATH.",
                     cap=cap), file=sys.stderr)
     return False
 

@@ -19,18 +19,18 @@ A video already has its own frame timing, so it is encoded in one pass and
 keeps the source frame rate unless --fps asks for a different one.
 
 USAGE:
-	python webp.py                     # current folder -> ../<cwd>.webp
-	python webp.py -d ./frames         # ./frames -> ./frames.webp
-	python webp.py -d ./frames -e png  # only PNGs in ./frames
-	python webp.py -w "shot*" -s alphanum_asc --duration 80
-	python webp.py --fps 24            # 24 fps = 42 ms per frame
-	python webp.py -q 80               # lossy quality
-	python webp.py --lossless          # lossless WebP
-	python webp.py -o "#101010"        # flatten transparency onto a colour
-	python webp.py -m "#00FF00"        # key that colour out of every frame
-	python webp.py -v clip.mp4         # one video -> clip.webp
-	python webp.py -v                  # every video in the current folder
-	python webp.py -v -d ./clips -e mp4 # every MP4 in ./clips
+	python -m program webp                     # current folder -> ../<cwd>.webp
+	python -m program webp -d ./frames         # ./frames -> ./frames.webp
+	python -m program webp -d ./frames -e png  # only PNGs in ./frames
+	python -m program webp -w "shot*" -s alphanum_asc --duration 80
+	python -m program webp --fps 24            # 24 fps = 42 ms per frame
+	python -m program webp -q 80               # lossy quality
+	python -m program webp --lossless          # lossless WebP
+	python -m program webp -o "#101010"        # flatten transparency onto a colour
+	python -m program webp -m "#00FF00"        # key that colour out of every frame
+	python -m program webp -v clip.mp4         # one video -> clip.webp
+	python -m program webp -v                  # every video in the current folder
+	python -m program webp -v -d ./clips -e mp4 # every MP4 in ./clips
 
 OPTIONS:
 	-d, --dir PATH       Input folder (default: current directory). For images
@@ -79,14 +79,14 @@ REQUIREMENTS:
 import argparse
 import fnmatch
 import os
-import platform
 import re
 import subprocess
 import sys
 import tempfile
 
 import tui
-import renamer
+from scripts.renamer import __main__ as renamer
+from utils.bins import get_bin_path
 
 DEFAULT_QUALITY = 90
 DEFAULT_DURATION = 100
@@ -99,19 +99,6 @@ ENCODER = "libwebp"
 # One "s:WxH" per frame on showinfo's stderr lines; the set of sizes gives the
 # canvas the animation needs.
 SHOWINFO_SIZE = re.compile(r"\bs:(\d+)x(\d+)\b")
-
-
-from utils.paths import REPO_ROOT
-
-def get_bin_path(name):
-	"""Returns the path to a binary, prioritizing the script's directory."""
-	script_dir = os.path.join(REPO_ROOT, "utils")
-	local_path = os.path.join(script_dir, name)
-	if platform.system().lower() == "windows" and not local_path.lower().endswith(".exe"):
-		local_path += ".exe"
-	if os.path.exists(local_path) and os.access(local_path, os.X_OK):
-		return local_path
-	return name
 
 
 FFMPEG_BIN = get_bin_path("ffmpeg")
@@ -130,7 +117,7 @@ def check_ffmpeg():
 def get_ffmpeg_instructions(cap):
 	return (
 		"\n" + tui.status("warn", "FFmpeg is missing or not found.", cap=cap) + "\n"
-		"Place ffmpeg (ffmpeg.exe) in the script folder or add it to PATH.\n"
+		"Place ffmpeg (ffmpeg.exe) in utils/ or add it to PATH.\n"
 	)
 
 
