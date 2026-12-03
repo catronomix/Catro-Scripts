@@ -30,12 +30,37 @@ Requirements:
 	- Validates filenames against OS-specific reserved names (Windows).
 """
 
+import argparse
 import os
 import re
 import sys
 import platform
 
 import tui
+
+class _OrderedAction(argparse.Action):
+	"""Collect `(dest, values)` in argv order so flags apply sequentially."""
+	def __call__(self, parser, namespace, values, option_string=None):
+		order = getattr(namespace, "order", None)
+		if order is None:
+			order = []
+			setattr(namespace, "order", order)
+		order.append((self.dest, values))
+
+def build_parser():
+	"""The one parser: its definitions also feed the launcher's args screen."""
+	parser = argparse.ArgumentParser(
+		prog="newfile.py",
+		description="Create files and folder trees using [...] series expansion.")
+	parser.add_argument("-d", "--dirs", nargs="+", metavar="dirs",
+						action=_OrderedAction, help="Create base directories.")
+	parser.add_argument("-sd", "--subdir", nargs="+", metavar="subdirs",
+						action=_OrderedAction,
+						help="Create subdirectories inside the current context.")
+	parser.add_argument("-f", "--files", nargs="+", metavar="files",
+						action=_OrderedAction,
+						help="Create files in the current directory context.")
+	return parser
 
 def expand_filenames(pattern):
 	"""
@@ -137,34 +162,29 @@ def main():
 	tui.init_ansi()
 	cap = tui.detect()
 
+	parser = build_parser()
 	if len(sys.argv) < 2:
-		print(tui.status("error", "Usage: python newfile.py [-d dirs...] [-sd subdirs...] [-f files...]",
-						 cap=cap))
+		print(tui.status(
+			"error", "Usage: python newfile.py [-d dirs...] [-sd subdirs...] "
+			"[-f files...]", cap=cap))
 		return
+	# Unknown flags are reported, not fatal: a typo must not kill the run.
+	namespace, unknown = parser.parse_known_args()
+	for token in unknown:
+		if token.startswith("-"):
+			print(tui.status("warn", f"Unknown flag: {token}", cap=cap))
 
-	# Manual parsing to maintain order of operations
-	args = sys.argv[1:]
+	# Manual order preserved by _OrderedAction: each flag applies to the
+	# directory context the previous one left behind.
 	current_targets = ["."] # Start in current directory
-	
-	i = 0
-	while i < len(args):
-		flag = args[i]
-		values = []
-		i += 1
-		while i < len(args) and not args[i].startswith('-'):
-			values.append(args[i])
-			i += 1
-
-		if not values:
-			continue
-
+	for dest, values in getattr(namespace, "order", None) or []:
 		expanded_values = []
 		for v in values:
 			expanded_values.extend(expand_filenames(v))
 
 		new_targets = []
 
-		if flag in ('-d', '--dirs'):
+		if dest == "dirs":
 			# Create directories in the current context
 			for base in current_targets:
 				for d in expanded_values:
@@ -173,7 +193,7 @@ def main():
 						new_targets.append(path)
 			current_targets = new_targets # Move context into these new dirs
 
-		elif flag in ('-sd', '--subdir'):
+		elif dest == "subdir":
 			# Create subdirectories inside the current context
 			for base in current_targets:
 				for sd in expanded_values:
@@ -182,15 +202,13 @@ def main():
 						new_targets.append(path)
 			current_targets = new_targets # Move context deeper
 
-		elif flag in ('-f', '--files'):
+		elif dest == "files":
 			# Create files in every directory of the current context
 			for base in current_targets:
 				for f in expanded_values:
 					path = os.path.join(base, f)
 					create_item(path, is_dir=False, cap=cap)
 			# Files do not change the directory context for subsequent flags
-		else:
-			print(tui.status("warn", f"Unknown flag: {flag}", cap=cap))
 
 if __name__ == "__main__":
 	main()

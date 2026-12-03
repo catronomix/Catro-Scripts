@@ -38,6 +38,7 @@ import tui
 import tui.mouse
 import tui.theme_engine
 
+import utils.argspec as argspec
 import utils.scan as scan
 from program import views_help
 from scripts.action import __main__ as action
@@ -101,14 +102,27 @@ def _arguments(usage):
 	return names
 
 
+def _arg_spec(arg):
+	"""Normalise an argument record: argparse specs pass through, a scraped
+	token becomes a plain value-or-flag spec with a derived hint."""
+	if isinstance(arg, dict):
+		return arg
+	flag = arg if arg.startswith("-") else ""
+	return {"name": arg, "flag": flag, "dest": arg.lstrip("-"),
+			"boolean": False, "hint": arg.lstrip("-") or arg, "multi": False}
+
+
 def _script_item(record):
 	path = scan.script_path(record["id"])
 	doc = views_help.get_docstring(path) or ""
 	usage = _usage(doc)
+	# Real argparse definitions first; the usage line is only a fallback for
+	# scripts that still parse their own argv.
+	arguments = argspec.describe(path) or _arguments(usage)
 	return {
 		"kind": "script", "id": record["id"], "label": record["name"],
 		"description": record["description"], "path": path, "doc": doc,
-		"usage": usage, "args": _arguments(usage),
+		"usage": usage, "args": arguments,
 	}
 
 
@@ -288,9 +302,10 @@ def _browse_rows(item, width, cap):
 	if item["args"]:
 		rows.append("")
 		rows.append(_ink("ARGUMENTS", cap, fg="header-fg", bold=True))
-		for name in item["args"]:
-			rows.append(_ink(tui.truncate("  [ ] " + name, width - 6), cap,
-							 fg="fg-muted"))
+		for arg in item["args"]:
+			spec = _arg_spec(arg)
+			rows.append(_ink(tui.truncate("  [ ] " + spec["name"], width - 6),
+							 cap, fg="fg-muted"))
 	if item["kind"] in ("script", "action"):
 		command = ("catro-scripts " + item["id"] if item["kind"] == "script"
 				   else "catro-scripts . " + item["id"])
@@ -495,15 +510,21 @@ def _args_panel(state, width, cap):
 	if panel and panel.get("id") == item["id"]:
 		return panel
 	rows = []
-	for name in item["args"]:
-		rows.append({
-			"name": name,
-			"check": tui.CheckField(0, 0, name, False,
-									width=max(6, min(18, len(name) + 4)),
+	for arg in item["args"]:
+		spec = _arg_spec(arg)
+		row = {
+			"name": spec["name"],
+			"spec": spec,
+			"check": tui.CheckField(0, 0, spec["name"], False,
+									width=max(6, min(24, len(spec["name"]) + 4)),
 									cap=cap),
-			"field": tui.TextField(0, 0, "", width=max(8, width - 26),
-								   cap=cap),
-		})
+			"field": None,
+		}
+		if not spec.get("boolean"):
+			row["field"] = tui.TextField(
+				0, 0, "", width=max(8, width - 31), hint=spec.get("hint", ""),
+				cap=cap)
+		rows.append(row)
 	run = tui.Button(0, 0, "Run", cap=cap)
 	panel = {"id": item["id"], "rows": rows, "run": run, "focus": 0,
 			 "editing": False}
@@ -534,16 +555,23 @@ def _split_args(value):
 def _args_argv(panel):
 	"""The argv the checked rows describe; field text follows its flag.
 
-	A checked row contributes its token, or the field's words when the field
-	holds text (so a flag row can carry its value and a placeholder row can
-	carry the path). Unchecked rows contribute nothing.
+	A checked flag row contributes its flag and, when the field holds text, the
+	field's words. A checked positional row contributes the field's words (or
+	its name when the field is empty). Unchecked rows contribute nothing.
 	"""
 	argv = []
 	for entry in panel["rows"]:
 		if not entry["check"].value:
 			continue
-		value = entry["field"].value.strip()
-		argv.extend(_split_args(value) if value else [entry["name"]])
+		spec = _arg_spec(entry.get("spec") or entry["name"])
+		field = entry.get("field")
+		value = field.value.strip() if field is not None else ""
+		words = _split_args(value) if value else []
+		if spec.get("flag"):
+			argv.append(spec["flag"])
+			argv.extend(words)
+		else:
+			argv.extend(words or [spec["name"]])
 	return argv
 
 
@@ -574,10 +602,12 @@ def _args_rows_body(state, width, cap):
 			"focused": False, "control": None})
 	for index, entry in enumerate(panel["rows"]):
 		focused = index == panel["focus"]
+		widgets = [(entry["check"], 2)]
+		if entry.get("field") is not None:
+			widgets.append((entry["field"], 2 + entry["check"].width + 1))
 		rows.append({
 			"line": _ink(("> " if focused else "  "), cap),
-			"widgets": [(entry["check"], 2),
-						(entry["field"], 2 + entry["check"].width + 1)],
+			"widgets": widgets,
 			"focused": focused, "control": entry})
 	command = "catro-scripts " + item["id"]
 	argv = _args_argv(panel)
@@ -919,6 +949,13 @@ def _args_key(state, key):
 	rows = panel["rows"]
 	if panel.get("editing"):
 		entry = rows[panel["focus"]]
+		if key in ("up", "down"):
+			# Up/Down leave the field and move the row selection.
+			entry["field"].commit()
+			panel["editing"] = False
+			step = 1 if key == "down" else -1
+			panel["focus"] = (panel["focus"] + step) % (len(rows) + 1)
+			return None
 		entry["field"].key(key)
 		if key in ("enter", "esc"):
 			panel["editing"] = False
@@ -928,8 +965,22 @@ def _args_key(state, key):
 		panel["focus"] = (panel["focus"] + step) % (len(rows) + 1)
 		return None
 	if key == "tab":
-		if rows and panel["focus"] < len(rows):
+		if rows and panel["focus"] < len(rows) \
+				and rows[panel["focus"]].get("field") is not None:
 			rows[panel["focus"]]["field"].begin()
+			panel["editing"] = True
+		return None
+	if len(key) == 1 and key.isprintable() and rows \
+			and panel["focus"] < len(rows):
+		# Typing on a focused value row checks it, then edits its field.
+		entry = rows[panel["focus"]]
+		field = entry.get("field")
+		if field is not None:
+			entry["check"].value = True
+			field.begin()
+			field.value = ""
+			field.cursor = 0
+			field.key(key)
 			panel["editing"] = True
 		return None
 	if key in ("esc", "left"):

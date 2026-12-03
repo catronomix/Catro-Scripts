@@ -561,6 +561,67 @@ class LauncherViewTest(unittest.TestCase):
 		self.assertEqual(self.views.handle(state, "enter"),
 						 ("run", "script", "tool", ["D:\\Videos\\clip.mp4"]))
 
+	def test_newfile_args_come_from_its_argparse_definitions(self):
+		"""#80: real flags and hints, not the docstring usage tokens."""
+		records = ({"id": "newfile", "name": "NEWFILE", "size": 0,
+					"description": ""},)
+		item = self.views.build_items(records, {})[0]
+		specs = item["args"]
+		self.assertEqual([spec["name"] for spec in specs],
+						 ["-d/--dirs", "-sd/--subdir", "-f/--files"])
+		self.assertEqual([spec["flag"] for spec in specs],
+						 ["-d", "-sd", "-f"])
+		self.assertFalse(any(spec["boolean"] for spec in specs))
+		self.assertEqual([spec["hint"] for spec in specs],
+						 ["dirs...", "subdirs...", "files..."])
+
+	def test_boolean_and_value_arguments_are_split_from_argparse(self):
+		"""#80: store_true flags are boolean, value flags carry a hint."""
+		records = ({"id": "count", "name": "COUNT", "size": 0,
+					"description": ""},)
+		specs = {spec["dest"]: spec for spec in
+				 self.views.build_items(records, {})[0]["args"]}
+		self.assertTrue(specs["raw"]["boolean"])
+		self.assertTrue(specs["all"]["boolean"])
+		self.assertFalse(specs["dirs"]["boolean"])
+		self.assertEqual(specs["dirs"]["hint"], "dirs")
+
+	def test_empty_value_field_draws_its_hint(self):
+		"""#80: an empty value field is visible as [hint] even unfocused."""
+		spec = {"name": "-d/--dirs", "flag": "-d", "dest": "dirs",
+				"boolean": False, "hint": "dirs...", "multi": True}
+		state = self.state()
+		state["items"].insert(0, {
+			"kind": "script", "id": "tool", "label": "TOOL", "description": "",
+			"path": "", "doc": "", "usage": [], "args": [spec]})
+		state["focus"] = 0
+		self.views.handle(state, "enter")
+		screen = self.Screen()
+		self.views.draw(screen, state, self.cap())
+		self.assertIn("[dirs...]", screen.getvalue())
+
+	def test_typing_checks_and_edits_then_up_leaves_the_field(self):
+		"""#80: typing on a row enables it and edits; up/down leave the field."""
+		spec = {"name": "-d/--dirs", "flag": "-d", "dest": "dirs",
+				"boolean": False, "hint": "dirs...", "multi": True}
+		state = self.state()
+		state["items"].insert(0, {
+			"kind": "script", "id": "tool", "label": "TOOL", "description": "",
+			"path": "", "doc": "", "usage": [], "args": [spec]})
+		state["focus"] = 0
+		self.views.handle(state, "enter")
+		self.views.handle(state, "p")
+		row = state["args"]["rows"][0]
+		self.assertTrue(row["check"].value)
+		self.assertTrue(state["args"]["editing"])
+		self.assertEqual(row["field"].value, "p")
+		self.views.handle(state, "a")
+		self.assertEqual(row["field"].value, "pa")
+		self.views.handle(state, "down")
+		self.assertFalse(state["args"]["editing"])
+		self.assertEqual(state["args"]["focus"], 1)
+		self.assertEqual(self.views._args_argv(state["args"]), ["-d", "pa"])
+
 	def test_edit_returns_the_focused_file(self):
 		state = self.state()
 		result = self.views.handle(state, "e")
