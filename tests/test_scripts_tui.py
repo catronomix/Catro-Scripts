@@ -481,12 +481,39 @@ class LauncherViewTest(unittest.TestCase):
 		self.assertEqual(state["pane"], "left")
 		self.views.handle(state, "down")
 		self.views.handle(state, "down")
-		self.assertIsNone(self.views.handle(state, "space"))
-		self.assertEqual(state["mode"], "args")
-		self.assertEqual(self.views.handle(state, "enter"),
+		self.assertEqual(self.views.handle(state, "space"),
 						 ("run", "action", "clear", []))
-		self.views.handle(state, "esc")
 		self.assertEqual(self.views.handle(state, "esc"), "quit")
+
+	def test_argless_selection_hints_immediate_enter_and_runs(self):
+		state = self.state()
+		state["items"].insert(0, {
+			"kind": "script", "id": "bare", "label": "BARE", "description": "",
+			"path": "", "doc": "", "usage": [], "args": []})
+		state["focus"] = 0
+		screen = self.Screen()
+		self.views.draw(screen, state, self.cap())
+		self.assertIn("ENTER runs immediately", screen.getvalue())
+		self.assertEqual(self.views.handle(state, "enter"),
+						 ("run", "script", "bare", []))
+		self.assertEqual(state["mode"], "browse")
+		self.assertIsNone(state["args"])
+
+	def test_script_with_args_still_opens_the_args_screen(self):
+		state = self.state()
+		state["items"].insert(0, {
+			"kind": "script", "id": "tool", "label": "TOOL", "description": "",
+			"path": "", "doc": "", "usage": [], "args": ["file"]})
+		state["focus"] = 0
+		browse = self.Screen()
+		self.views.draw(browse, state, self.cap())
+		self.assertNotIn("ENTER runs immediately", browse.getvalue())
+		self.assertIsNone(self.views.handle(state, "enter"))
+		self.assertEqual(state["mode"], "args")
+		self.assertEqual(state["pane"], "right")
+		screen = self.Screen()
+		self.views.draw(screen, state, self.cap())
+		self.assertIn("Run", screen.getvalue())
 
 	def test_args_screen_passes_checks_and_field_values_as_argv(self):
 		state = self.state()
