@@ -464,25 +464,93 @@ class LauncherViewTest(unittest.TestCase):
 				"history": [], "history_focus": 0, "help": False,
 				"help_scroll": 0, "saved": None}
 
-	def test_movement_wraps_and_enter_returns_the_run_tuple(self):
+	def cap(self):
+		return tui.Capabilities(level="16", unicode=True, width=80,
+							   isatty=True, plain=False, reason="test")
+
+	def test_movement_wraps_and_enter_opens_then_runs(self):
 		state = self.state()
 		self.views.handle(state, "up")
 		self.assertEqual(state["items"][state["focus"]]["kind"], "exit")
 		self.views.handle(state, "down")
 		self.assertEqual(state["items"][state["focus"]]["id"], "count")
+		self.assertIsNone(self.views.handle(state, "enter"))
+		self.assertEqual(state["mode"], "args")
+		self.assertEqual(state["pane"], "right")
+		self.views.handle(state, "esc")
+		self.assertEqual(state["pane"], "left")
+		self.views.handle(state, "down")
+		self.views.handle(state, "down")
+		self.assertIsNone(self.views.handle(state, "space"))
+		self.assertEqual(state["mode"], "args")
 		self.assertEqual(self.views.handle(state, "enter"),
-						 ("run", "script", "count"))
-		self.views.handle(state, "down")
-		self.views.handle(state, "down")
-		self.assertEqual(self.views.handle(state, "space"),
-						 ("run", "action", "clear"))
+						 ("run", "action", "clear", []))
+		self.views.handle(state, "esc")
 		self.assertEqual(self.views.handle(state, "esc"), "quit")
+
+	def test_args_screen_passes_checks_and_field_values_as_argv(self):
+		state = self.state()
+		state["items"].insert(0, {
+			"kind": "script", "id": "tool", "label": "TOOL", "description": "",
+			"path": "", "doc": "", "usage": [], "args": ["--verbose", "file"]})
+		state["focus"] = 0
+		self.views.handle(state, "enter")
+		self.views.draw(self.Screen(), state, self.cap())
+		rows = state["args"]["rows"]
+		rows[0]["check"].toggle()
+		rows[1]["check"].toggle()
+		rows[1]["field"].value = "a b"
+		state["args"]["focus"] = len(rows)  # the Run button row
+		self.assertEqual(self.views.handle(state, "enter"),
+						 ("run", "script", "tool", ["--verbose", "a", "b"]))
+
+	def test_args_screen_survives_an_unbalanced_quote(self):
+		state = self.state()
+		state["items"].insert(0, {
+			"kind": "script", "id": "tool", "label": "TOOL", "description": "",
+			"path": "", "doc": "", "usage": [], "args": ["file"]})
+		state["focus"] = 0
+		self.views.handle(state, "enter")
+		self.views.draw(self.Screen(), state, self.cap())
+		rows = state["args"]["rows"]
+		rows[0]["check"].toggle()
+		rows[0]["field"].value = '"a b'
+		state["args"]["focus"] = len(rows)
+		self.assertEqual(self.views.handle(state, "enter"),
+						 ("run", "script", "tool", ['"a', "b"]))
+
+	def test_args_screen_keeps_windows_path_backslashes(self):
+		state = self.state()
+		state["items"].insert(0, {
+			"kind": "script", "id": "tool", "label": "TOOL", "description": "",
+			"path": "", "doc": "", "usage": [], "args": ["file"]})
+		state["focus"] = 0
+		self.views.handle(state, "enter")
+		self.views.draw(self.Screen(), state, self.cap())
+		rows = state["args"]["rows"]
+		rows[0]["check"].toggle()
+		rows[0]["field"].value = "D:\\Videos\\clip.mp4"
+		state["args"]["focus"] = len(rows)
+		self.assertEqual(self.views.handle(state, "enter"),
+						 ("run", "script", "tool", ["D:\\Videos\\clip.mp4"]))
 
 	def test_edit_returns_the_focused_file(self):
 		state = self.state()
 		result = self.views.handle(state, "e")
 		self.assertEqual(result[0], "edit")
 		self.assertTrue(result[1].endswith("__main__.py"), result[1])
+
+	def test_history_wheel_and_arrows_move_the_right_pane(self):
+		state = self.state()
+		state["mode"] = "history"
+		state["pane"] = "right"
+		state["history"] = ["script:a", "script:b", "script:c"]
+		self.assertIsNone(self.views.handle(state, "mouse:wheel-down:40:5"))
+		self.assertEqual(state["history_focus"], 1)
+		self.assertIsNone(self.views.handle(state, "down"))
+		self.assertEqual(state["history_focus"], 2)
+		self.views.handle(state, "up")
+		self.assertEqual(state["history_focus"], 1)
 
 	def test_history_is_newest_first_deduplicated_and_capped(self):
 		for index in range(self.views.HISTORY_LIMIT + 2):
@@ -509,7 +577,11 @@ class LauncherViewTest(unittest.TestCase):
 		state = self.state()
 		state["focus"] = [item["kind"] for item in state["items"]].index(
 			"options")
-		state["mode"] = "options"
+		self.views.handle(state, "enter")
+		self.views.draw(self.Screen(), state, self.cap())
+		keys = [row["key"] for row in state["options"]["rows"]]
+		for _ in range(keys.index("save")):  # walk down to the Save button
+			self.views.handle(state, "down")
 		tui.config.CONFIG_FILE = self.folder  # a directory: writes raise OSError
 		self.views.handle(state, "enter")
 		screen = self.Screen()
@@ -545,7 +617,7 @@ class LauncherReloadTest(unittest.TestCase):
 								  return_value={}) as loads, \
 				mock.patch.object(launcher.views_tui, "fullscreen",
 								  side_effect=[("edit", "file.py"),
-											   ("run", "script", "count")]), \
+											   ("run", "script", "count", [])]), \
 				mock.patch.object(launcher.views_tui, "edit_file"), \
 				mock.patch.object(launcher.dispatch, "run",
 								  return_value=0) as run:
