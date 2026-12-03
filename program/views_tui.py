@@ -1224,13 +1224,21 @@ def fullscreen(records, actions, cap=None):
 			tui.mouse.reporting(screen.stream):
 		while True:
 			draw(screen, state, cap)
-			result = handle(state, tui.keys.read_key())
-			if result == "quit":
-				_print_history(cap)
-				return None
+			# One frame consumes the whole backlog: a held arrow repeats into
+			# the buffer, and coalesce() keeps the latest step per axis so the
+			# cursor stops where the user let go instead of replaying it.
+			batch = tui.keys.drain(lambda: tui.keys.read_key(timeout=0),
+								   first=tui.keys.read_key())
+			for key in batch:
+				result = handle(state, key)
+				if result == "quit":
+					_print_history(cap)
+					return None
+				if isinstance(result, tuple):
+					break
+				cap = tui.detect()
 			if isinstance(result, tuple):
 				break
-			cap = tui.detect()
 	if result[0] == "run" and not remember(result[1], result[2]):
 		sys.stderr.write(tui.status(
 			"warn", "Could not save history to " + str(config.path())) + "\n")

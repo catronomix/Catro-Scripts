@@ -756,8 +756,8 @@ def run_dashboard(config, cap, entries=None):
 					screen.write("\n".join(lines[:height]) + "\n")
 					screen.flush()
 					dirty = False
-				key = reader.wait(0.10)
-				while key is not None:
+				for key in tui.keys.drain(reader.poll,
+										  first=reader.wait(0.10)):
 					action, selected = _key_action(key, selected, len(entries))
 					if action == "quit":
 						return
@@ -777,7 +777,6 @@ def run_dashboard(config, cap, entries=None):
 						message = "refreshed"
 					if action != "none":
 						dirty = True
-					key = reader.poll()
 		finally:
 			reader.stop()
 

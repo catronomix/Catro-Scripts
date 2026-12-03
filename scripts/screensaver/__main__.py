@@ -130,12 +130,13 @@ def get_menu_selection(screensavers):
 	with tui.Screen() as screen, tui.keys.raw_mode():
 		while True:
 			draw_menu(screen, names, selected_idx, cap)
-			action, selected_idx = menu_step(len(names), selected_idx,
-											 tui.keys.read_key())
-			if action == "select":
-				return screensavers[selected_idx]
-			if action == "exit":
-				sys.exit(0)
+			for key in tui.keys.drain(lambda: tui.keys.read_key(timeout=0),
+									  first=tui.keys.read_key()):
+				action, selected_idx = menu_step(len(names), selected_idx, key)
+				if action == "select":
+					return screensavers[selected_idx]
+				if action == "exit":
+					sys.exit(0)
 
 def main():
 	tui.init_ansi()

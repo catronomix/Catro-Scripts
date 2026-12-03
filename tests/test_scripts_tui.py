@@ -395,7 +395,7 @@ class ScreensaverMenuTest(unittest.TestCase):
 		keys = iter(["down", "enter"])
 		with mock.patch.object(sys, "stdout", stream), \
 				mock.patch.object(tui.keys, "read_key",
-								  side_effect=lambda *a, **k: next(keys)), \
+								  side_effect=lambda *a, **k: next(keys, None)), \
 				mock.patch.object(tui.keys, "raw_mode",
 								  return_value=contextlib.nullcontext()):
 			chosen = self.screensaver.get_menu_selection(

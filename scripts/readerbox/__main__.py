@@ -1517,7 +1517,8 @@ class ReaderBox:
 				while not self.closed:
 					token = reader.wait(0.1)
 					if token is not None:
-						self.handle(token)
+						for key in tui.keys.drain(reader.poll, first=token):
+							self.handle(key)
 					if self.screen.poll_resize():
 						self.canvas = tui.screen.Canvas(stream=stream)
 						full = True

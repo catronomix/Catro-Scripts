@@ -241,8 +241,8 @@ class ThemeEditor(EditorKeys):
 					full = True
 					reader.start()
 					while not self.closed:
-						token = reader.wait(0.1)
-						if token is not None:
+						for token in keyio.drain(reader.poll,
+												 first=reader.wait(0.1)):
 							self.handle(token)
 							paint = True
 						if self.screen.poll_resize():

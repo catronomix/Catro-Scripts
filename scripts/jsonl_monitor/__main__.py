@@ -1110,9 +1110,16 @@ def run_loop(screen, cap, args):
     """The event loop: keyboard, file polling, resize handling, one render."""
     monitor = Monitor(args.parser, args.dir)
     last_rendered_rows = {}
+    pending = []
 
     while True:
-        key = tui.keys.read_key(timeout=0)
+        # Drain the backlog once per frame: a held arrow that queued faster
+        # than the render collapses to its latest step per axis instead of
+        # replaying after release. Frames replay the small batch one key at a
+        # time so the 10Hz render still shows each surviving change.
+        if not pending:
+            pending = tui.keys.drain(lambda: tui.keys.read_key(timeout=0))
+        key = pending.pop(0) if pending else None
         if key == "ctrl-c":
             break
 

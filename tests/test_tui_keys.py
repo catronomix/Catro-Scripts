@@ -249,6 +249,31 @@ class KeyReaderTests(unittest.TestCase):
 		reader.stop()
 
 
+class DrainTests(unittest.TestCase):
+	def drain(self, tokens, first=None, **kwargs):
+		pending = list(tokens)
+		return keys.drain(lambda: pending.pop(0) if pending else None,
+						  first, **kwargs)
+
+	def test_a_single_tap_moves_exactly_one(self):
+		self.assertEqual(self.drain(["down"]), ["down"])
+
+	def test_a_burst_of_repeats_collapses_to_the_latest_step_per_axis(self):
+		drained = self.drain(["down"] * 12)
+		self.assertEqual(drained, ["down"])
+
+	def test_alternating_axes_are_not_collapsed(self):
+		drained = self.drain(["down", "left", "down", "left"])
+		self.assertEqual(set(drained), {"down", "left"})
+
+	def test_non_movement_tokens_survive_in_order(self):
+		drained = self.drain(["down", "enter", "down"])
+		self.assertEqual(drained, ["enter", "down"])
+
+	def test_a_reader_that_never_empties_is_bounded(self):
+		self.assertEqual(len(keys.drain(lambda: "x", max_reads=3)), 3)
+
+
 class WindowsKeyTests(unittest.TestCase):
 	"""The Windows path, driven by a fake `msvcrt` in `sys.modules`."""
 

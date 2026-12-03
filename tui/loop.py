@@ -101,7 +101,7 @@ class ScreensaverHost:
 		def poll(loop):
 			if self._poll is not None:
 				return bool(self._poll(loop))
-			return reader.poll() is not None
+			return bool(keys.drain(reader.poll))
 
 		try:
 			if reader is not None:

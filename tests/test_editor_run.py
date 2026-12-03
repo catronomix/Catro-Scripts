@@ -136,6 +136,9 @@ class RunTests(EditorTestCase):
 					raise error
 				return self.tokens.pop(0) if self.tokens else "q"
 
+			def poll(self):
+				return None
+
 		return calls, raw_mode, FakeScreen, FakeCanvas, FakeReader
 
 	def run_faked(self, tokens=(), error=None):

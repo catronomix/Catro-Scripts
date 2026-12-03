@@ -20,6 +20,16 @@ path, while the old `\\x00`/`\\xe0` scan codes still decode as before.
 `decode_key()` is the pure token decoder the tests drive with pretend input, and
 `KeyReader(reader=...)` accepts a fake reader so the thread can be tested
 without a keyboard.
+
+A held key repeats into the input buffer faster than a frame renders, so a
+fullscreen loop that consumes one token per frame replays the backlog after
+release. `drain(read, first=None)` takes everything that is already pending
+without waiting and returns it through `coalesce()`, which keeps only the
+latest movement token per axis: a burst of `down` advances once, a single tap
+still arrives exactly. True drop-on-release is not available on either
+platform (a POSIX terminal never sends key-up, and `msvcrt` only reports
+presses), so this bounds the overshoot to one step per axis instead of
+removing it. Inline console prompts are not loops and keep reading one answer.
 """
 
 import os
@@ -31,6 +41,11 @@ from contextlib import contextmanager
 from . import mouse
 
 ESCAPE_TIMEOUT = 0.05
+
+# Movement tokens share one axis each; `drain()` keeps only the latest per
+# axis so a repeat backlog cannot replay after the key is released.
+_AXIS = {"up": "vertical", "down": "vertical",
+		 "left": "horizontal", "right": "horizontal"}
 
 _SEQUENCES = {
 	"\x1b[A": "up", "\x1b[B": "down", "\x1b[C": "right", "\x1b[D": "left",
@@ -157,6 +172,41 @@ class KeyReader:
 				continue
 			with self._lock:
 				self._keys.append(key)
+
+
+def coalesce(tokens):
+	"""Latest-wins for movement repeats; every other token is kept as is.
+
+	`up`/`down` share one axis and `left`/`right` the other, so a backlog can
+	contribute at most one step per axis. Tokens keep their arrival order, and a
+	movement token that is superseded moves to where its latest repeat sits.
+	"""
+	drained = []
+	for token in tokens:
+		axis = _AXIS.get(token)
+		if axis is None:
+			drained.append(token)
+			continue
+		drained = [kept for kept in drained if _AXIS.get(kept) != axis]
+		drained.append(token)
+	return drained
+
+
+def drain(read, first=None, max_reads=256):
+	"""Collect the pending tokens without blocking and coalesce movement repeats.
+
+	`read()` must return the next queued token or `None` when the queue is
+	empty. `first` is a token the caller already took (usually from a blocking
+	read) and starts the batch. At most `max_reads` tokens are pulled so a
+	reader that never reports an empty queue cannot keep a frame from drawing.
+	"""
+	tokens = [] if first is None else [first]
+	for _ in range(max_reads):
+		token = read()
+		if token is None:
+			break
+		tokens.append(token)
+	return coalesce(tokens)
 
 
 def _read_key_stream(stream, timeout):

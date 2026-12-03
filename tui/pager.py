@@ -30,6 +30,7 @@ def page(lines, page_size=None, stream=None):
 		return
 	size = int(page_size or max(1, canvas.terminal_size(stream)[1] - 1))
 	offset = 0
+	pending = []
 	with Screen(stream) as screen, keys.raw_mode():
 		while True:
 			screen.clear()
@@ -38,7 +39,13 @@ def page(lines, page_size=None, stream=None):
 			if offset + size < len(lines):
 				stream.write("-- more ({} left) -- ".format(len(lines) - offset - size))
 			stream.flush()
-			key = keys.read_key()
+			# A burst is drained once and then replayed one page per frame, so
+			# the page-turn keys keep their own repaint; movement repeats in
+			# the drained batch collapse to their latest token.
+			if not pending:
+				pending = keys.drain(lambda: keys.read_key(timeout=0),
+									 first=keys.read_key())
+			key = pending.pop(0)
 			if key in _EXIT or (key is None and not lines[offset:offset + size]):
 				return
 			if key in _BACK:

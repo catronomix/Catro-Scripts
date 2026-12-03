@@ -127,14 +127,19 @@ class PagerTests(unittest.TestCase):
 		self.assertNotIn("\033", stream.getvalue())
 
 	def test_blocking_mode_can_read_every_page(self):
-		"""Two spaces then q: all three pages show, and select was never polled."""
+		"""Two spaces then q: all three pages show and idle reads block."""
 		lines = ["line-{}".format(index) for index in range(6)]
 		out, timeouts = self.run_page(lines, (" ", " ", "q"))
 		for line in lines:
 			self.assertIn(line, out, "page never showed {!r}".format(line))
 		self.assertTrue(timeouts, "the reader never reached select()")
-		self.assertEqual([timeout for timeout in timeouts if timeout is not None], [],
-						 "blocking keys must pass None to select(), not 0")
+		# The next page waits with select(None); only the backlog check that
+		# follows a delivered key may poll with 0, so an idle pager still
+		# blocks instead of spinning and flashing every page.
+		self.assertIsNone(timeouts[0], "the first read must block")
+		for previous, timeout in zip(timeouts, timeouts[1:]):
+			if timeout == 0:
+				self.assertIsNone(previous, "polled while idle")
 
 	def test_exit_key_stops_early(self):
 		lines = ["line-{}".format(index) for index in range(10)]
@@ -157,7 +162,7 @@ class RawModeLifecycleTests(unittest.TestCase):
 				events.append("exit")
 				return False
 
-		def reader():
+		def reader(*_args, **_kwargs):
 			return tokens.pop(0) if tokens else None
 
 		stream = FakeStream(tty=True)
@@ -188,7 +193,7 @@ class RawModeLifecycleTests(unittest.TestCase):
 		with mock.patch.object(canvas, "terminal_size",
 							   lambda stream=None: (10, 3)), \
 				mock.patch.object(keys, "raw_mode", contextlib.nullcontext), \
-				mock.patch.object(keys, "read_key", lambda: "q"):
+				mock.patch.object(keys, "read_key", lambda *_a, **_k: "q"):
 			pager.page(lines, stream=stream)
 		out = stream.getvalue()
 		self.assertIn("line-1", out)
