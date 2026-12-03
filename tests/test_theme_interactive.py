@@ -32,9 +32,9 @@ if str(Path(__file__).resolve().parent) not in sys.path:
 	sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import tui  # noqa: E402
-import jsonl_monitor  # noqa: E402
-import keygen  # noqa: E402
-import netconfig  # noqa: E402
+from scripts.jsonl_monitor import __main__ as jsonl_monitor  # noqa: E402
+from scripts.keygen import __main__ as keygen  # noqa: E402
+from scripts.netconfig import __main__ as netconfig  # noqa: E402
 from support import clean_env, module_isolation  # noqa: E402  (test helper, not production)
 
 setUpModule, tearDownModule = module_isolation()

@@ -37,8 +37,8 @@ if str(REPO) not in sys.path:
 if str(Path(__file__).resolve().parent) not in sys.path:
 	sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import action
-import netconfig
+from scripts.action import __main__ as action
+from scripts.netconfig import __main__ as netconfig
 import tui
 from support import clean_env  # noqa: E402  (test helper, not production)
 
@@ -219,10 +219,14 @@ class ActionsFileTests(unittest.TestCase):
 	def setUp(self):
 		self.tmp = tempfile.TemporaryDirectory()
 		self.dir = Path(self.tmp.name)
-		shutil.copy2(str(REPO / "action.py"), str(self.dir / "action.py"))
-		# action.py now renders through the sibling `tui` package, so a copy
-		# taken out of the checkout has to carry the library with it.
+		shutil.copy2(str(REPO / "scripts" / "action" / "__main__.py"),
+					 str(self.dir / "action.py"))
+		# action.py now renders through the sibling `tui` package and imports
+		# the shared `utils` helpers, so a copy taken out of the checkout has to
+		# carry both libraries with it.
 		shutil.copytree(REPO / "tui", self.dir / "tui",
+						ignore=shutil.ignore_patterns("__pycache__"))
+		shutil.copytree(REPO / "utils", self.dir / "utils",
 						ignore=shutil.ignore_patterns("__pycache__"))
 		# ... and the shipped theme document, which is the built-in fallback.
 		shutil.copytree(REPO / "themes", self.dir / "themes")

@@ -29,7 +29,7 @@ if str(Path(__file__).resolve().parent) not in sys.path:
 	sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import tui  # noqa: E402
-import services  # noqa: E402
+from scripts.services import __main__ as services  # noqa: E402
 from support import clean_env, module_isolation  # noqa: E402
 
 setUpModule, tearDownModule = module_isolation()

@@ -22,7 +22,7 @@ REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
 	sys.path.insert(0, str(REPO))
 
-import readerbox  # noqa: E402
+from scripts.readerbox import __main__ as readerbox  # noqa: E402
 import tui  # noqa: E402
 
 CONFIG = {
@@ -67,9 +67,8 @@ class ConfigTests(unittest.TestCase):
 			self.assertIn("configure", (out.getvalue() + err.getvalue()).lower()
 						  or "readerbox")
 
-	def test_default_config_lives_beside_the_script(self):
-		self.assertEqual(os.path.dirname(readerbox.CONFIG_PATH),
-						 os.path.dirname(os.path.abspath(readerbox.__file__)))
+	def test_default_config_lives_at_the_checkout_root(self):
+		self.assertEqual(os.path.dirname(readerbox.CONFIG_PATH), str(REPO))
 		self.assertTrue(readerbox.CONFIG_PATH.endswith("readerbox-config.yaml"))
 
 	def test_blank_server_is_a_config_error(self):

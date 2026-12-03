@@ -35,7 +35,7 @@ class OpencodeSubcommandTest(unittest.TestCase):
 
 	def main(self, argv, cap=TTY_TRUE):
 		"""Run oc.main with argv, a fake binary and a recording runner."""
-		import oc
+		from scripts.oc import __main__ as oc
 
 		calls = []
 
@@ -90,9 +90,10 @@ class NoBareInputTest(unittest.TestCase):
 	def test_no_bare_input_in_the_seven_scripts(self):
 		import ast
 
-		for name in ("oc.py", "image_generator.py", "image_resizer.py",
-					 "installdeps.py", "ts_export.py", "ts_setup.py",
-					 "venvreplicator.py"):
+		for name in ("scripts/oc/__main__.py", "scripts/image_generator/__main__.py",
+					 "scripts/image_resizer/__main__.py", "scripts/installdeps/__main__.py",
+					 "scripts/ts_export/__main__.py", "scripts/ts_setup/__main__.py",
+					 "scripts/venvreplicator/__main__.py"):
 			with self.subTest(script=name):
 				tree = ast.parse((REPO / name).read_text(encoding="utf-8"))
 				calls = [node for node in ast.walk(tree)

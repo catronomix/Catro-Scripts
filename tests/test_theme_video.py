@@ -34,14 +34,19 @@ if str(REPO) not in sys.path:
 
 import tui  # noqa: E402  (import after sys.path setup)
 
-import videofade  # noqa: E402
-import videoframes  # noqa: E402
-import videojoin  # noqa: E402
-import videoloop  # noqa: E402
-import videotweak  # noqa: E402
+from scripts.videofade import __main__ as videofade  # noqa: E402
+from scripts.videoframes import __main__ as videoframes  # noqa: E402
+from scripts.videojoin import __main__ as videojoin  # noqa: E402
+from scripts.videoloop import __main__ as videoloop  # noqa: E402
+from scripts.videotweak import __main__ as videotweak  # noqa: E402
 
 VIDEO_SCRIPTS = ("videofade.py", "videoframes.py", "videojoin.py",
 				 "videoloop.py", "videotweak.py")
+
+
+def script_path(name):
+	"""Resolve a script id to its package `__main__.py` in the new layout."""
+	return REPO / "scripts" / Path(name).stem / "__main__.py"
 
 BOX_GLYPHS = "\u2500\u2502\u250c\u2510\u2514\u2518"
 
@@ -136,7 +141,7 @@ class SemanticColourOnlyTest(unittest.TestCase):
 		pattern = re.compile(r"#[0-9A-Fa-f]{6}\b")
 		for name in VIDEO_SCRIPTS:
 			with self.subTest(script=name):
-				source = (REPO / name).read_text(encoding="utf-8")
+				source = script_path(name).read_text(encoding="utf-8")
 				self.assertIsNone(pattern.search(source),
 								  "{} hardcodes a hex colour".format(name))
 

@@ -27,7 +27,7 @@ if str(REPO) not in sys.path:
 	sys.path.insert(0, str(REPO))
 
 import tui  # noqa: E402  (import after sys.path setup)
-import videomux  # noqa: E402
+from scripts.videomux import __main__ as videomux  # noqa: E402
 
 PIPE = tui.Capabilities(level="none", unicode=False, width=None, isatty=False,
 						plain=True, reason="test")

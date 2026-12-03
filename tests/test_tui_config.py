@@ -459,7 +459,8 @@ class ThemeScriptTests(unittest.TestCase):
 		# the throwaway checkout gets the frozen fixture so a local palette
 		# edit cannot change the run.
 		shutil.copytree(SHIPPED.parent, self.root / "themes")
-		shutil.copy2(REPO / "theme.py", self.root / "theme.py")
+		shutil.copy2(REPO / "scripts" / "theme" / "__main__.py",
+					 self.root / "theme.py")
 		self.env = dict(os.environ)
 		for name in ("NO_COLOR", "FORCE_COLOR", "CLICOLOR_FORCE", "CATRO_COLOR",
 					 "CATRO_THEME", "CATRO_ASCII"):

@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
-SCRIPT = REPO / "getaudio.py"
+SCRIPT = REPO / "scripts" / "getaudio" / "__main__.py"
 
 sys.path.insert(0, str(REPO))
 
@@ -33,11 +33,11 @@ def child_env(path=""):
 
 
 def run(args, cwd, env, script=SCRIPT):
-    """Runs getaudio.py (or a copy of it) and returns the completed process."""
+    """Runs the getaudio package entry with a controlled PATH; returns the process."""
     return subprocess.run(
         [sys.executable, str(script), *args],
         cwd=str(cwd),
-        env=env,
+        env=dict(env, PYTHONPATH=str(REPO)),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -66,10 +66,12 @@ class MissingBinaryTests(unittest.TestCase):
             # this "both binaries missing" case non-hermetic.
             script = Path(tmp) / "getaudio.py"
             shutil.copy2(SCRIPT, script)
-            # getaudio.py renders through the sibling `tui` package, so the
-            # copy carries its own sibling library instead of borrowing the
-            # checkout's.
+            # getaudio.py renders through the sibling `tui` package and imports
+            # the shared `utils` helpers, so the copy carries both instead of
+            # borrowing the checkout's.
             shutil.copytree(REPO / "tui", Path(tmp) / "tui",
+                            ignore=shutil.ignore_patterns("__pycache__"))
+            shutil.copytree(REPO / "utils", Path(tmp) / "utils",
                             ignore=shutil.ignore_patterns("__pycache__"))
             # The shipped theme document is part of that library too.
             shutil.copytree(REPO / "themes", Path(tmp) / "themes")
@@ -83,13 +85,13 @@ class MissingBinaryTests(unittest.TestCase):
         self.assertIn("ffprobe", proc.stderr)
         # The hint tells the operator where to put the binary.
         self.assertIn("PATH", proc.stderr)
-        self.assertIn("script folder", proc.stderr)
+        self.assertIn("utils folder", proc.stderr)
         # A missing probe is not "this file has no audio".
         self.assertNotIn("[Skip] Could not find audio stream", combined)
 
     def test_missing_ffprobe_only_is_named(self):
         """ffmpeg present, ffprobe missing: name ffprobe, claim nothing about audio."""
-        import getaudio
+        from scripts.getaudio import __main__ as getaudio
 
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "clip.mp4").write_bytes(b"not really a video")
@@ -115,7 +117,7 @@ class EncodeFailureTests(unittest.TestCase):
 
     def test_copy_and_fallback_both_fail_exit_1(self):
         """ffmpeg 'present' but every call fails: one clear error, rc 1, no traceback."""
-        import getaudio
+        from scripts.getaudio import __main__ as getaudio
 
         def fake_run(cmd, *args, **kwargs):
             if cmd[1] == "-version":
@@ -148,7 +150,7 @@ class EncodeFailureTests(unittest.TestCase):
 
     def test_copy_fails_but_aac_fallback_succeeds_exit_0(self):
         """Unchanged behaviour: a successful AAC fallback is rc 0 with an output file."""
-        import getaudio
+        from scripts.getaudio import __main__ as getaudio
 
         def fake_run(cmd, *args, **kwargs):
             if cmd[1] == "-version":

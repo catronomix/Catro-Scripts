@@ -33,7 +33,7 @@ if str(REPO) not in sys.path:
 	sys.path.insert(0, str(REPO))
 
 import tui  # noqa: E402
-import jsonl_monitor  # noqa: E402
+from scripts.jsonl_monitor import __main__ as jsonl_monitor  # noqa: E402
 
 BOX_GLYPHS = "\u2500\u2502\u250c\u2510\u2514\u2518\u251c\u2524\u252c\u2534\u253c"
 
@@ -105,12 +105,13 @@ class PipeRefusalTests(unittest.TestCase):
 
 	def test_non_tty_run_is_one_plain_line(self):
 		proc = subprocess.run(
-			[sys.executable, "-B", str(REPO / "jsonl_monitor.py")],
+			[sys.executable, "-B", str(REPO / "scripts" / "jsonl_monitor" / "__main__.py")],
 			cwd=str(REPO),
 			stdin=subprocess.DEVNULL,
 			stdout=subprocess.PIPE,
 			stderr=subprocess.PIPE,
-			env=dict(os.environ, PYTHONIOENCODING="utf-8"),
+			env=dict(os.environ, PYTHONIOENCODING="utf-8",
+					 PYTHONPATH=str(REPO)),
 			timeout=60,
 		)
 		stderr = proc.stderr.decode("utf-8", "replace")
@@ -222,7 +223,7 @@ class SourceTests(unittest.TestCase):
 	"""The script must not keep a private escape layer."""
 
 	def test_source_has_no_private_escape_sequences(self):
-		source = (REPO / "jsonl_monitor.py").read_text(encoding="utf-8")
+		source = (REPO / "scripts" / "jsonl_monitor" / "__main__.py").read_text(encoding="utf-8")
 		self.assertNotIn("\\033", source)
 		self.assertNotIn("\\x1b", source)
 		self.assertNotIn("\\u001b", source)

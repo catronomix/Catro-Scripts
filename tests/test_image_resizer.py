@@ -22,7 +22,7 @@ REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
 	sys.path.insert(0, str(REPO))
 
-import image_resizer  # noqa: E402
+from scripts.image_resizer import __main__ as image_resizer  # noqa: E402
 
 try:
 	from PIL import Image

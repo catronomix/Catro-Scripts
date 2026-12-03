@@ -34,8 +34,8 @@ REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
 	sys.path.insert(0, str(REPO))
 
-import shutdown
-import ts_export
+from scripts.shutdown import __main__ as shutdown
+from scripts.ts_export import __main__ as ts_export
 
 
 def euid_patch(value):

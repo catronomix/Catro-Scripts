@@ -21,7 +21,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-SCRIPT = REPO / "action.py"
+SCRIPT = REPO / "scripts" / "action" / "__main__.py"
 
 # True when the repo already ships actions.json - the tests must not change it.
 ACTIONS_PRESENT = (REPO / "actions.json").exists()
@@ -31,7 +31,7 @@ ACTIONS_PRESENT = (REPO / "actions.json").exists()
 DRIVER = """
 import sys
 sys.path.insert(0, sys.argv[1])
-import action
+from scripts.action import __main__ as action
 action.ACTIONS_FILE = sys.argv[2]
 sys.argv = ["action.py", "run", sys.argv[3], *sys.argv[4:]]
 action.main()

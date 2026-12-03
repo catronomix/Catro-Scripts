@@ -32,7 +32,7 @@ if str(TESTS) not in sys.path:
 	sys.path.append(str(TESTS))
 
 import tui  # noqa: E402  (import after sys.path setup)
-import videoloop  # noqa: E402
+from scripts.videoloop import __main__ as videoloop  # noqa: E402
 
 TTY = tui.Capabilities(level="true", unicode=True, width=72, isatty=True,
 					   plain=False, reason="test")

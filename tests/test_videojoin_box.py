@@ -34,7 +34,7 @@ if str(TESTS) not in sys.path:
 	sys.path.append(str(TESTS))
 
 import tui  # noqa: E402  (import after sys.path setup)
-import videojoin  # noqa: E402
+from scripts.videojoin import __main__ as videojoin  # noqa: E402
 from support import cell_style, replay  # noqa: E402  (test helper)
 
 TTY = tui.Capabilities(level="true", unicode=True, width=72, isatty=True,

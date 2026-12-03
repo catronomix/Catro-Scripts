@@ -100,39 +100,39 @@ class Stream:
 
 
 def render_list():
-	import list as list_module
-	with mock.patch.object(list_module, "__file__",
-						   str(LIST_FIXTURES / "list.py")):
-		list_module.list_scripts()
+	from program import views_list as list_module
+	# Point the single scan seam at the package-shaped fixture tree.
+	with mock.patch.object(list_module.scan, "SCRIPTS_DIR", str(LIST_FIXTURES)):
+		list_module.render_list()
 
 
 def render_help():
-	import help as help_module
+	from scripts.help import __main__ as help_module
 	with mock.patch.object(sys, "argv", ["help.py", "list"]):
 		help_module.main()
 
 
 def render_action():
-	import action as action_module
+	from scripts.action import __main__ as action_module
 	with mock.patch.object(action_module, "ACTIONS_FILE", str(ACTIONS_PATH)), \
 			mock.patch.object(sys, "argv", ["action.py", "list"]):
 		action_module.main()
 
 
 def render_count():
-	import count as count_module
+	from scripts.count import __main__ as count_module
 	with mock.patch.object(sys, "argv", ["count.py", str(COUNT_DIR)]):
 		count_module.main()
 
 
 def render_oc():
-	import oc as oc_module
+	from scripts.oc import __main__ as oc_module
 	# The install-guidance page needs no binary and no network: it is pure copy.
 	oc_module.print_not_installed()
 
 
 def render_sanitize():
-	import sanitize
+	from scripts.sanitize import __main__ as sanitize
 	ok = mock.Mock(returncode=0, stdout="", stderr="")
 	# The secret comes from --env, never argv (#50); the plan is the only page
 	# this driver needs to render.
