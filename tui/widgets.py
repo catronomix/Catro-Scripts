@@ -48,11 +48,16 @@ class TextField(Widget):
 	"""Inline editor: cursor, validator, Esc restores, Enter commits.
 
 	`validator(value)` returns True or None for an acceptable draft, a message
-	string to reject it with that error, or anything falsy for `invalid`."""
-	def __init__(self, x, y, value="", *, width=20, validator=None, cap=None):
+	string to reject it with that error, or anything falsy for `invalid`.
+	`hint` is placeholder text shown as `[hint]` while the value is empty and
+	the field is not being edited: muted ink on a shaded ground, so an empty
+	value field is still visibly a field."""
+	def __init__(self, x, y, value="", *, width=20, validator=None, hint="",
+				 cap=None):
 		Widget.__init__(self, x, y, width, 1, cap=cap)
 		self.value = self._original = str(value)
 		self.validator, self.error, self.editing = validator, None, False
+		self.hint = str(hint)
 		self.cursor = len(self.value)
 	def begin(self):
 		"""Start editing, keeping the current value as the cancel target."""
@@ -117,6 +122,14 @@ class TextField(Widget):
 		return True
 	def draw(self, canvas, focused=False):
 		cap = self.cap or caps.detect()
+		if not self.value and not self.editing and self.hint:
+			text = pad("[{}]".format(self.hint), self.width)[:self.width]
+			style = (self.styled(focused, fg="fg-muted")
+					 or palette.prefix(fg="fg-muted", bg="bg-inside-active",
+									   cap=cap) or None)
+			for offset, char in enumerate(text):
+				canvas.draw_char(self.x + offset, self.y, char, style)
+			return
 		ink = "fg-error" if self.error else "fg"
 		base = palette.prefix(fg=ink, bg="bg-inside", cap=cap) or None
 		mark = min(self.cursor, self.width - 1) if self.editing else None
