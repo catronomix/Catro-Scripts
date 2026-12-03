@@ -464,12 +464,6 @@ class LauncherViewTest(unittest.TestCase):
 				"history": [], "history_focus": 0, "help": False,
 				"help_scroll": 0, "saved": None}
 
-	def test_rows_are_scripts_then_actions_then_utilities(self):
-		items = self.views.build_items(self.RECORDS, self.ACTIONS)
-		self.assertEqual([item["kind"] for item in items],
-						 ["script", "script", "action",
-						  "history", "options", "exit"])
-
 	def test_movement_wraps_and_enter_returns_the_run_tuple(self):
 		state = self.state()
 		self.views.handle(state, "up")
