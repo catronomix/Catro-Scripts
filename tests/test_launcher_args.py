@@ -91,6 +91,36 @@ class RequiredRowsTest(unittest.TestCase):
                          ("run", "script", "demo", []))
 
 
+class EnterRunsAnywhereTest(unittest.TestCase):
+    """#133: ENTER executes from a focused field or checkbox, not just Run."""
+
+    def test_enter_runs_from_a_field_and_checkbox_and_validation_blocks(self):
+        parser = argparse.ArgumentParser()
+        parser.add_argument("source")
+        parser.add_argument("--out")
+        state, panel = _panel(
+            argspec.rows_from_spec(argspec.serialize(parser)))
+        source = next(row for row in panel["rows"]
+                      if row["name"] == "source")
+        out = next(row for row in panel["rows"] if row["name"] == "--out")
+        panel["focus"] = panel["rows"].index(source)
+        self.assertIsNone(views_tui._args_key(state, "enter"))
+        self.assertIn(source["name"], panel["error"] or "")
+
+        # Filled in, ENTER from the checkbox row runs instead of toggling.
+        source["field"].value = "in.jpg"
+        out["check"].value = True
+        out["field"].value = "out.bin"
+        panel["focus"] = panel["rows"].index(out)
+        self.assertEqual(views_tui._args_key(state, "enter"),
+                         ("run", "script", "demo",
+                          ["--out", "out.bin", "in.jpg"]))
+
+        # SPACE keeps toggling the focused checkbox and never runs.
+        self.assertIsNone(views_tui._args_key(state, "space"))
+        self.assertFalse(out["check"].value)
+
+
 class AlignedFieldsTest(unittest.TestCase):
     """#121: every value field starts on the same column, at 80 cols and up."""
 
