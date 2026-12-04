@@ -236,6 +236,10 @@ def draw(screen, state, cap):
 
 	header = tui.header(
 		"CATRO SCRIPTS  " + os.getcwd(), width=width, cap=cap).splitlines()
+	if not cap.plain:
+		# The launcher's masthead is the title band alone (#135): the divider
+		# row other pages keep is spent on the panels instead.
+		header.pop()
 	for offset, line in enumerate(header):
 		_blit(canvas, 0, offset, line, width)
 	body_y = len(header)
