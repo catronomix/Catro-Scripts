@@ -5,9 +5,9 @@
 Pins what the Phase A migration deliberately kept as data rather than as private
 ANSI strings:
 
-	- help.INDENT_STYLES: the indentation palette must still resolve to the old
-		16-colour codes (1;37, 0;36, 0;32, 0;33, 0;31), so a 16-colour terminal
-		sees the same colours it always did.
+	- help.INDENT_STYLES: the indentation palette is a list of palette roles
+		(fg, fg-accent, fg-success, fg-warn, fg-error), so the help page follows
+		the active theme at every colour level instead of pinning hexes.
 	- count.RAINBOW: same idea for the old 91/33/93/92/96/94/95 cycle.
 	- action.list_actions(): fixed widths and its own `..` truncation survive,
 		while a pipe gets the library's plain TAB-separated records.

@@ -91,9 +91,11 @@ def panel(title, body, *, width=None, padding=1, cap=None, theme=None,
 def _top_frame(glyphs, inner, title, cap, theme, active=False):
 	"""Top border with the title cut into it, or a plain rule when untitled.
 
-	The title is a heading band: `border-fg` as its background and `border-bg`
-	as its text, bold as before. `header_align` places it inside the top rule,
-	so a panel and the masthead follow the document's alignment together.
+	The title is a heading band in the frame's own ink: unfocused it is
+	`border-fg` text on the `border-bg` rule, and the focused frame swaps the
+	pair so the title ground becomes `border-fg-active` (#126). `header_align`
+	places it inside the top rule, so a panel and the masthead follow the
+	document's alignment together.
 	"""
 	edge_fg, edge_bg = frame_roles(active)
 	if not title:
@@ -111,7 +113,8 @@ def _top_frame(glyphs, inner, title, cap, theme, active=False):
 	room = max(0, inner - 5 - display_width(label))
 	left = room if align == "right" else room // 2 if align == "center" else 0
 	rest = room - left
-	heading = palette.prefix(fg=edge_bg, bg=edge_fg, bold=True, cap=cap,
+	head_fg, head_bg = (edge_bg, edge_fg) if active else (edge_fg, edge_bg)
+	heading = palette.prefix(fg=head_fg, bg=head_bg, bold=True, cap=cap,
 							 theme=theme)
 	edge = palette.prefix(fg=edge_fg, bg=edge_bg, cap=cap, theme=theme)
 	return (edge
