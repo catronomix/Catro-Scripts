@@ -159,9 +159,10 @@ def get_stats(target_dir, mode="files", recursive=False, max_depth=99, show_hidd
 
 	return stats
 
-def main():
+def build_parser():
+	"""Command-line interface; the launcher introspects this in a subprocess."""
 	parser = argparse.ArgumentParser(description="Show file or directory stats with sizes.")
-	
+
 	parser.add_argument("-s", "--subdirs", nargs="?", type=int, const=99, 
 						help="Include subdirectories. Optional: limit depth")
 	parser.add_argument("-d", "--dirs", nargs="?", type=int, const=1,
@@ -169,8 +170,10 @@ def main():
 	parser.add_argument("-r", "--raw", action="store_true", help="Show sizes in raw bytes")
 	parser.add_argument("-a", "--all", action="store_true", help="Include hidden files and directories")
 	parser.add_argument("directory", nargs="?", default=".", help="Target directory (default: current)")
-	
-	args = parser.parse_args()
+	return parser
+
+def main():
+	args = build_parser().parse_args()
 	cap = tui.detect()
 	target_path = os.path.abspath(args.directory)
 

@@ -22,7 +22,9 @@ The fullscreen launcher keeps a script/action column on the left and the
 focused item's description, usage and command line on the right. `UP`/`DOWN`
 move, `ENTER`/`SPACE`/`RIGHT` run, `H` shows the help page, `E` opens the
 backing file in `$VISUAL`/`$EDITOR`, and `ESC` leaves. The `HISTORY` and
-`OPTIONS` rows persist to the gitignored `config.ini`.
+`OPTIONS` rows persist to the gitignored `config.ini`. A script that exposes
+`build_parser()` gets real argument rows (read in an isolated subprocess, cached
+per source revision); other scripts fall back to their docstring usage line.
 
 ### Layout
 
