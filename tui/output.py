@@ -16,8 +16,8 @@ Usage:
 import re
 
 _SGR = re.compile("\x1b\\[[0-9;?]*[A-Za-z]")
-_OSC = re.compile("\x1b\\][^\x07]*\x07?")
-_OTHER = re.compile("\x1b[@-_]|[\x00-\x08\x0b-\x1f\x7f]")
+_OSC = re.compile("\x1b\\](?:[^\x07\x1b]|\x1b(?!\\\\))*(?:\x07|\x1b\\\\|$)")
+_OTHER = re.compile("\x1b[@-_]|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 TAB = 4
 
 
