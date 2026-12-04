@@ -27,8 +27,9 @@ the shell directly.
 Mouse input follows the pane border: a press, wheel notch or motion inside the
 child's grid is re-encoded as an SGR sequence and written to the child - but
 only while the child's own `VTScreen` shows it enabled mouse reporting (and SGR
-encoding). Anything outside the grid stays launcher chrome, so the menu and
-buttons keep working while a run streams.
+encoding). Anything outside the grid is dropped while the session is live, so
+the menu and buttons can neither move the selection nor start another run
+mid-stream (#137).
 """
 
 import sys
