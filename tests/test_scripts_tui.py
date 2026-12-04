@@ -819,7 +819,9 @@ class LauncherViewTest(unittest.TestCase):
 			"path": "", "doc": "", "usage": [], "args": [],
 			"terminal": "inline"})
 		state["focus"] = 0
-		raw = "\x1b[31mfirst\x1b[0m\r\nsecond\r\n"
+		raw = ("\x1b[31mfirst\x1b[0m\r\nsecond\r\n"
+			   "lone\rbreak\r\n"
+			   "\x1b]8;;http://example\x1b\\linked\r\n")
 		with mock.patch.object(self.views.dispatch, "capture",
 							   return_value=(0, raw)):
 			self.assertTrue(self.views._embedded_run(
@@ -830,6 +832,12 @@ class LauncherViewTest(unittest.TestCase):
 		self.assertIn("first", text)
 		self.assertIn("second", text)
 		self.assertNotIn("[31m", text)
+		# A lone CR breaks the line, and an ST-terminated OSC ends at the ST
+		# instead of eating the rest of the blob.
+		self.assertIn("lone", text)
+		self.assertIn("break", text)
+		self.assertNotIn("lonebreak", text)
+		self.assertIn("linked", text)
 		self.assertEqual(state["mode"], "output")
 		self.assertIsNone(self.views.handle(state, "esc"))
 		self.assertEqual(state["mode"], "browse")
