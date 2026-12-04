@@ -11,6 +11,7 @@ output, including the alternate buffer pyte does not implement (issue #112).
 
 import builtins
 import io
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -87,6 +88,22 @@ class TransportTests(unittest.TestCase):
 				mock.patch("builtins.__import__", guarded):
 			with self.assertRaises(conpty.TransportError):
 				conpty.spawn(["catro-scripts", "help"])
+
+	def test_a_string_command_is_split_not_iterated(self):
+		with mock.patch.object(conpty, "_WINDOWS", True), \
+				mock.patch.object(conpty, "_spawn_winpty") as started:
+			conpty.spawn("catro-scripts help")
+		self.assertEqual(started.call_args[0][0], ["catro-scripts", "help"])
+
+
+class InertImportTests(unittest.TestCase):
+	def test_importing_tui_loads_neither_optional_wheel(self):
+		code = ("import sys, tui\n"
+				"loaded = sorted({'pyte', 'winpty'} & set(sys.modules))\n"
+				"assert not loaded, loaded\n")
+		done = subprocess.run([sys.executable, "-c", code], cwd=str(REPO),
+							  capture_output=True, text=True)
+		self.assertEqual(done.returncode, 0, done.stderr)
 
 
 class VTScreenTests(unittest.TestCase):

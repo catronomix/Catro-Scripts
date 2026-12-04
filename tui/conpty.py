@@ -33,6 +33,9 @@ class TransportError(RuntimeError):
 
 def spawn(argv, columns=80, lines=24, cwd=None, env=None):
 	"""Start `argv` on a new pty of the given size; raises `TransportError`."""
+	if isinstance(argv, str):
+		import shlex
+		argv = shlex.split(argv, posix=not _WINDOWS)
 	argv = [str(part) for part in argv]
 	if _WINDOWS:
 		return _spawn_winpty(argv, columns, lines, cwd, env)
@@ -90,12 +93,12 @@ def _spawn_posix(argv, columns, lines, cwd, env):
 		raise TransportError(
 			"could not start a pseudo-terminal: {}".format(error)) from error
 	if pid == 0:  # child
-		if cwd:
-			os.chdir(cwd)
 		try:
+			if cwd:
+				os.chdir(cwd)
 			os.execvpe(argv[0], argv, os.environ if env is None else env)
 		finally:
-			os._exit(127)  # exec failed; never return into the pane's code
+			os._exit(127)  # any child failure exits here, never back into the caller
 	term = _PosixPty(pid, fd)
 	term.resize(columns, lines)
 	return term
@@ -131,7 +134,7 @@ class _PosixPty:
 			os.close(self._fd)
 		finally:
 			if self._status is None:
-				_terminate_group(self._pid, force)
+				self._status = _terminate_group(self._pid, force)
 
 	def alive(self):
 		if self._status is None:
@@ -139,19 +142,50 @@ class _PosixPty:
 		return self._status is None
 
 
+_REAP_ATTEMPTS = 20
+_REAP_PAUSE = 0.05  # seconds; ~1s of SIGTERM grace before escalating
+
+
 def _terminate_group(pid, force):
+	"""Signal the child's process group, reap it, and return its wait status."""
 	import signal
 
-	signum = signal.SIGKILL if force else signal.SIGTERM
+	if force:
+		_signal_group(pid, signal.SIGKILL)
+		return _reap(pid)
+	_signal_group(pid, signal.SIGTERM)
+	status = _reap(pid)
+	if status is None:  # ignored SIGTERM; escalate
+		_signal_group(pid, signal.SIGKILL)
+		status = _reap(pid)
+	return status
+
+
+def _signal_group(pid, signum):
 	try:
 		os.killpg(pid, signum)
 	except OSError:
 		pass
 
 
+def _reap(pid):
+	"""Wait (bounded) for the child to exit; `None` if it outlives the grace."""
+	import time
+
+	for _ in range(_REAP_ATTEMPTS):
+		status = _wait_status(pid)
+		if status is not None:
+			return status
+		time.sleep(_REAP_PAUSE)
+	return None
+
+
 def _wait_status(pid):
-	"""`None` while the child runs, else its wait status."""
-	done, status = os.waitpid(pid, os.WNOHANG)
+	"""`None` while the child runs, else its wait status (also when already reaped)."""
+	try:
+		done, status = os.waitpid(pid, os.WNOHANG)
+	except ChildProcessError:
+		return 0  # reaped elsewhere; nothing left to wait for
 	return status if done else None
 
 

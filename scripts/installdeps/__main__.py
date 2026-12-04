@@ -42,13 +42,13 @@ MANUAL_MAPPING = {
 	"fitz": "PyMuPDF",
 	"wx": "wxPython",
 	"pgzero": "pgzero",
-	"winpty": "pywinpty",
 	"pyte": "pyte",
 }
 
 # Automatically handle platform-specific dependencies (e.g., curses on Windows)
 if sys.platform.startswith("win"):
 	MANUAL_MAPPING["curses"] = "windows-curses"
+	MANUAL_MAPPING["winpty"] = "pywinpty"
 
 
 def _status_rows(kind, text, cap):
