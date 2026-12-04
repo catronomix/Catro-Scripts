@@ -91,11 +91,13 @@ class PilotRowsTest(unittest.TestCase):
 		self.assertEqual(rows["dirs"]["hint"], "dirs")
 		self.assertEqual(rows["directory"]["default"], ".")
 
-	def test_services_exposes_its_flags_and_config_default(self):
+	def test_services_exposes_its_flags_without_an_absolute_default(self):
+		"""#nit: the config hint is the dest, never the install path."""
 		rows = {row["flag"]: row for row in self.rows("services")}
 		self.assertTrue(rows["--print"]["boolean"])
 		self.assertFalse(rows["--config"]["boolean"])
-		self.assertTrue(rows["--config"]["default"])
+		self.assertIsNone(rows["--config"]["default"])
+		self.assertEqual(rows["--config"]["hint"], "config")
 
 	def test_webp_keeps_metavar_hints_and_its_default(self):
 		rows = {row["flag"]: row for row in self.rows("webp")}

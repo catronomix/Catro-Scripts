@@ -168,11 +168,12 @@ def main():
 			"error", "Usage: python newfile.py [-d dirs...] [-sd subdirs...] "
 			"[-f files...]", cap=cap))
 		return
-	# Unknown flags are reported, not fatal: a typo must not kill the run.
+	# Unknown flags and stray positionals are reported, not fatal: a typo must
+	# not kill the run.
 	namespace, unknown = parser.parse_known_args()
 	for token in unknown:
-		if token.startswith("-"):
-			print(tui.status("warn", f"Unknown flag: {token}", cap=cap))
+		what = "flag" if token.startswith("-") else "argument"
+		print(tui.status("warn", f"Unknown {what}: {token}", cap=cap))
 
 	# Manual order preserved by _OrderedAction: each flag applies to the
 	# directory context the previous one left behind.

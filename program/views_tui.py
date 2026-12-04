@@ -75,6 +75,10 @@ from program.tui_state import (EDITOR_CHAIN, HISTORY_KEY, HISTORY_LIMIT,
 							   edit_file, editor_command, history, remember)
 from tui import config
 
+# One repaint per quarter of the field's half-period keeps the blink even
+# without polling faster than the eye needs.
+_BLINK_TICK = 0.25
+
 
 def handle(state, key):
 	"""Apply one key token; returns a run/edit tuple, `quit`, or None."""
@@ -153,6 +157,27 @@ def _mouse(state, event):
 	return None
 
 
+def _typing(state):
+	"""True while a mounted text field is being edited, so the frame ticks.
+
+	A focused field's cursor blinks (#122): the loop must repaint while it is
+	active, otherwise the cursor would freeze in whichever phase it was drawn.
+	"""
+	mode = state.get("mode")
+	if mode == "args":
+		return bool((state.get("args") or {}).get("editing"))
+	if mode != "options":
+		return False
+	options = state.get("options") or {}
+	if options.get("editing"):
+		return True
+	rows = options.get("rows") or []
+	focus = options.get("focus", 0)
+	if rows and 0 <= focus < len(rows) and rows[focus].get("kind") == "scrollback":
+		return bool(rows[focus]["control"].field.editing)
+	return False
+
+
 def fullscreen(records, actions, cap=None):
 	"""Run the launcher until quit or selection; returns a tuple or None."""
 	cap = cap or tui.detect()
@@ -182,6 +207,11 @@ def fullscreen(records, actions, cap=None):
 				# the frame loop painting while the child writes (or while the
 				# review pane waits for the child's exit to be noticed).
 				key = tui.keys.read_key(timeout=_FRAME_PAUSE)
+				batch = [] if key is None else [key]
+			elif _typing(state):
+				# An active text field repaints on its blink tick; the key, when
+				# one arrives, is consumed normally.
+				key = tui.keys.read_key(timeout=_BLINK_TICK)
 				batch = [] if key is None else [key]
 			else:
 				# One frame consumes the whole backlog: a held arrow repeats into

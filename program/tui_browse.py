@@ -183,9 +183,10 @@ def _browse_rows(item, width, cap):
 	if arguments:
 		rows.append("")
 		rows.append(_ink("ARGUMENTS", cap, fg="header-fg", bold=True))
+		# A plain read-only list (#120): no checkboxes, no editable widgets.
 		for arg in arguments:
 			spec = _arg_spec(arg)
-			rows.append(_ink(tui.truncate("  [ ] " + spec["name"], width - 6),
+			rows.append(_ink(tui.truncate("  " + spec["name"], width - 6),
 							 cap, fg="fg-muted"))
 	if item["kind"] in ("script", "action"):
 		command = ("catro-scripts " + item["id"] if item["kind"] == "script"

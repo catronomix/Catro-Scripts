@@ -693,7 +693,7 @@ class LauncherViewTest(unittest.TestCase):
 		self.views.handle(state, "enter")
 		screen = self.Screen()
 		self.views.draw(screen, state, self.cap())
-		self.assertIn("[dirs...]", screen.getvalue())
+		self.assertIn("[dirs...", tui.strip_ansi(screen.getvalue()))
 
 	def test_empty_field_greys_its_default_and_never_emits_it(self):
 		"""#82: a default is visible in the field but absent from the argv."""
@@ -707,7 +707,7 @@ class LauncherViewTest(unittest.TestCase):
 		self.views.handle(state, "enter")
 		screen = self.Screen()
 		self.views.draw(screen, state, self.cap())
-		self.assertIn("[dirs=.]", screen.getvalue())
+		self.assertIn("[dirs=.", tui.strip_ansi(screen.getvalue()))
 		rows = state["args"]["rows"]
 		rows[0]["check"].toggle()
 		self.assertEqual(self.views._args_argv(state["args"]), ["-d"])

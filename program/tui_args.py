@@ -22,29 +22,36 @@ def _args_panel(state, width, cap):
 	A value with a flag gets a check row plus a field; a positional has no
 	flag, so it is textfield-only (its name labels the row) and can never be
 	switched off. Booleans keep the bare check row.
+
+	Every row reserves the same label column - the widest name plus the
+	missing-required marker - so all value fields start on one column (#121),
+	and each field takes the width left over after that column (#nit).
 	"""
 	item = state["items"][state["focus"]]
 	panel = state.get("args")
 	if panel and panel.get("id") == item["id"]:
 		return panel
+	specs = [_arg_spec(arg) for arg in _item_args(item)]
+	label_width = max([len(spec["name"]) for spec in specs] or [0]) + 2
+	# Row line: marker(2) + check(4) + label + gap(1); the panel keeps 6 columns
+	# for its own padding, so the field gets whatever is left.
+	start = 2 + 4 + label_width + 1
+	field_width = max(8, (width - 6) - start)
 	rows = []
-	for arg in _item_args(item):
-		spec = _arg_spec(arg)
+	for spec in specs:
 		row = {"name": spec["name"], "spec": spec, "check": None,
 				"field": None}
 		if spec.get("flag"):
-			# Two spare columns hold the missing-required marker.
 			row["check"] = tui.CheckField(
-				0, 0, spec["name"], False,
-				width=max(8, min(24, len(spec["name"]) + 6)), cap=cap)
+				0, 0, spec["name"], False, width=4 + label_width, cap=cap)
 		if not spec.get("boolean"):
 			row["field"] = tui.TextField(
-				0, 0, "", width=max(8, width - 31), hint=_field_hint(spec),
+				0, 0, "", width=field_width, hint=_field_hint(spec),
 				cap=cap)
 		rows.append(row)
 	run = tui.Button(0, 0, "Run", cap=cap)
 	panel = {"id": item["id"], "rows": rows, "run": run, "focus": 0,
-			 "editing": False, "error": None}
+			 "label_width": label_width, "editing": False, "error": None}
 	state["args"] = panel
 	return panel
 
@@ -141,28 +148,25 @@ def _args_rows_body(state, width, cap):
 	for index, entry in enumerate(panel["rows"]):
 		focused = index == panel["focus"]
 		mark = _required_mark(entry)
+		label = entry["name"] + (" *" if mark else "")
 		widgets = []
 		line = _ink("> " if focused else "  ", cap)
 		length = 2
 		if entry.get("check") is not None:
 			# The check label carries the missing-required marker.
-			entry["check"].label = entry["name"] + (" *" if mark else "")
+			entry["check"].label = label
 			widgets.append((entry["check"], 2))
 			line += _ink(" " * entry["check"].width, cap)
 			length += entry["check"].width
 		else:
-			# A positional names itself; no check row, a reserved marker slot.
-			line += _ink("  ", cap)
-			line += _ink("*" if mark else " ", cap, fg="error")
-			line += _ink(" " + entry["name"], cap)
-			length += 2 + 2 + len(entry["name"])
-		column = length
+			# A positional names itself in the same label column as the checks.
+			block = 4 + panel["label_width"]
+			line += _ink("  " + label.ljust(block - 2), cap)
+			length += block
 		if entry.get("field") is not None:
-			column += 1
 			line += _ink(" ", cap)
-			widgets.append((entry["field"], column))
-			column += entry["field"].width
-		line += _ink(" " * max(0, column - length), cap)
+			widgets.append((entry["field"], length + 1))
+			length += 1 + entry["field"].width
 		rows.append({
 			"line": line,
 			"widgets": widgets,

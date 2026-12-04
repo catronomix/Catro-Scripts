@@ -91,5 +91,55 @@ class RequiredRowsTest(unittest.TestCase):
                          ("run", "script", "demo", []))
 
 
+class AlignedFieldsTest(unittest.TestCase):
+    """#121: every value field starts on the same column, at 80 cols and up."""
+
+    def _rows(self):
+        parser = argparse.ArgumentParser()
+        parser.add_argument("-o", "--out", required=True)
+        parser.add_argument("--a-rather-long-flag")
+        parser.add_argument("source")
+        return argspec.rows_from_spec(argspec.serialize(parser))
+
+    def test_every_value_field_shares_one_start_column(self):
+        for width in (80, 100, 132):
+            with self.subTest(width=width):
+                state, panel = _panel(self._rows())
+                state["right_width"] = width
+                fields = {id(row["field"]) for row in panel["rows"]
+                          if row["field"] is not None}
+                body = views_tui._args_rows_body(state, width, _cap())
+                columns = [entry[1] for row in body
+                           for entry in row.get("widgets", [])
+                           if id(entry[0]) in fields]
+                self.assertEqual(len(columns), 3, columns)
+                self.assertEqual(len(set(columns)), 1, columns)
+                widths = {row["field"].width for row in panel["rows"]
+                          if row["field"] is not None}
+                self.assertEqual(len(widths), 1, widths)
+
+    def test_the_field_takes_the_room_left_by_the_label_column(self):
+        state, panel = _panel(self._rows())
+        field = next(row["field"] for row in panel["rows"]
+                     if row["field"] is not None)
+        label = max(len(row["name"]) for row in panel["rows"]) + 2
+        # The panel keeps 6 columns for its own padding and the row prefix.
+        self.assertEqual(field.width, max(8, (70 - 6) - (2 + 4 + label + 1)))
+
+
+class PlainInfoTest(unittest.TestCase):
+    """#120: the browse pane lists args plainly, with no check widgets."""
+
+    def test_the_info_list_has_no_checkbox(self):
+        item = _item(["source_path", "--out"])
+        item["usage"] = ["demo <source_path> --out OUT"]
+        text = tui.strip_ansi("\n".join(
+            views_tui._browse_rows(item, 70, _cap())))
+        self.assertIn("ARGUMENTS", text)
+        self.assertIn("source_path", text)
+        self.assertNotIn("[ ]", text)
+        self.assertNotIn("[x]", text)
+
+
 if __name__ == "__main__":
     unittest.main()

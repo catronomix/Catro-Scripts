@@ -51,6 +51,7 @@ PROBES = [
 	("renamer.py", ["--bogus"], "unrecognized arguments: --bogus"),
 	("alias.py", ["bad name"], "Invalid alias name"),
 	("newfile.py", ["-z", "x"], "Unknown flag: -z"),
+	("newfile.py", ["stray"], "Unknown argument: stray"),
 	("shutdown.py", [], "Cross-Platform Shutdown Timer"),
 	("installdeps.py", ["-workdir", "no-such-dir"], "does not exist"),
 ]
