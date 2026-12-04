@@ -345,6 +345,64 @@ class TextFieldTests(unittest.TestCase):
 					drawn[(0, 0)][1],
 					palette.prefix(fg="fg-muted", bg="bg-inside-active", cap=cap))
 
+	def test_the_caret_sits_on_the_typing_cell(self):
+		"""#131: the blink cursor is the caret, not the field's right edge."""
+		cap = caps.Capabilities(level="true", unicode=True, width=120,
+								isatty=True, plain=False, reason="test")
+
+		def caret(field):
+			field.cap = cap
+			field.cursor_lit = lambda now=None: True
+			drawn = _drawn(field, focused=True)
+			ground = palette.prefix(fg="fg", bg="bg-inside-active", cap=cap)
+			lit = [x for (x, y), (char, colour) in drawn.items()
+				   if field.x < x < field.x + field.width - 1
+				   and colour != ground]
+			self.assertEqual(len(lit), 1)
+			return lit[0] - field.x - 1
+
+		# empty field: the caret opens on the first interior cell
+		empty = widgets.TextField(3, 2, "", width=8, cap=cap)
+		empty.begin()
+		self.assertEqual(caret(empty), 0)
+		# mid-text and end-of-text (a blank cell past the last character)
+		mid = widgets.TextField(0, 0, "abcdef", width=8, cap=cap)
+		mid.begin()
+		mid.cursor = 2
+		self.assertEqual(caret(mid), 2)
+		end = widgets.TextField(0, 0, "abc", width=8, cap=cap)
+		end.begin()
+		self.assertEqual(caret(end), 3)
+		# horizontally scrolled: the visible window follows the caret only at
+		# the field edges, so a long value carves out the tail once
+		scrolled = widgets.TextField(0, 0, "abcdefgh", width=6, cap=cap)
+		scrolled.begin()
+		self.assertEqual(caret(scrolled), 3)
+		offscreen = _drawn(scrolled, focused=True)
+		self.assertEqual([offscreen[(x, 0)][0] for x in (1, 2, 3, 4)],
+						 list("fgh "))
+		# moving left inside the window keeps it put...
+		scrolled.cursor = 6
+		self.assertEqual(caret(scrolled), 1)
+		self.assertEqual([_drawn(scrolled, focused=True)[(x, 0)][0]
+						  for x in (1, 2, 3, 4)], list("fgh "))
+		# ...and only leaving the window scrolls it
+		scrolled.cursor = 2
+		self.assertEqual(caret(scrolled), 0)
+		self.assertEqual([_drawn(scrolled, focused=True)[(x, 0)][0]
+						  for x in (1, 2, 3, 4)], list("cdef"))
+		# narrow field: the caret stays inside the interior
+		narrow = widgets.TextField(0, 0, "abcdef", width=3, cap=cap)
+		narrow.begin()
+		narrow.cursor = 4
+		self.assertEqual(caret(narrow), 0)
+		# a click maps through the same window
+		clicked = widgets.TextField(0, 0, "abcdefgh", width=6, cap=cap)
+		clicked.begin()
+		clicked.cursor = 8
+		self.assertTrue(clicked.click(1, 0))
+		self.assertEqual(clicked.cursor, 5)
+
 	def test_a_focused_editing_field_blinks_its_cursor(self):
 		"""#122: the cursor is only emphasised on the lit half of the blink."""
 		field = widgets.TextField(0, 0, "ab", width=6, cap=CAP)

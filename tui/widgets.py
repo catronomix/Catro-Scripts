@@ -72,14 +72,17 @@ class TextField(Widget):
 		self.validator, self.error, self.editing = validator, None, False
 		self.hint = str(hint)
 		self.cursor = len(self.value)
+		self._offset = 0
 	def begin(self):
 		"""Start editing, keeping the current value as the cancel target."""
 		self._original, self.editing, self.error = self.value, True, None
 		self.cursor = len(self.value)
+		self._offset = 0
 	def cancel(self):
 		"""Esc: restore the value editing began from."""
 		self.value, self.editing, self.error = self._original, False, None
 		self.cursor = len(self.value)
+		self._offset = 0
 	def commit(self):
 		"""Enter: keep the draft when the validator accepts it."""
 		if self.editing and not self._validate():
@@ -126,13 +129,33 @@ class TextField(Widget):
 		self.error = None if valid else (
 			result if isinstance(result, str) and result else "invalid")
 		return valid
+	def _window(self, inner):
+		"""`(offset, caret_column)` for the visible slice, scrolling at the edge.
+
+		A long value keeps its window while the caret moves inside it; the
+		window shifts one column only when the caret would leave, and stops at
+		the last full window so end-of-text lands on a blank interior cell.
+		"""
+		if inner <= 0:
+			return 0, 0
+		last = max(0, len(self.value) - (inner - 1))
+		caret = self.cursor - self._offset
+		if caret < 0:
+			self._offset = self.cursor
+		elif caret > inner - 1:
+			self._offset = self.cursor - (inner - 1)
+		self._offset = max(0, min(self._offset, last))
+		return self._offset, self.cursor - self._offset
 	def click(self, x, y):
 		if not self.hit_test(x, y):
 			return False
 		if not self.editing:
 			self.begin()
+		inner = max(0, self.width - 2)
+		offset, _ = self._window(inner)
 		self.cursor = min(len(self.value),
-						  max(0, int(x) - self.x - 1))
+						  max(0, int(x) - self.x - 1 + offset))
+		self._window(inner)
 		return True
 	def cursor_lit(self, now=None):
 		"""True on the lit half of the blink: the cursor cell is emphasised."""
@@ -151,14 +174,14 @@ class TextField(Widget):
 			canvas.draw_char(self.x + self.width - 1, self.y,
 							 self.BRACKETS[1], edge)
 		ground = palette.prefix(fg=ink, bg="bg-inside-active", cap=cap) or None
-		chars = pad(text, inner)[:inner]
-		for offset, char in enumerate(chars):
-			canvas.draw_char(self.x + 1 + offset, self.y, char, ground)
+		offset, caret = (self._window(inner) if self.editing else (0, 0))
+		chars = pad(text[offset:offset + inner], inner)[:inner]
+		for column, char in enumerate(chars):
+			canvas.draw_char(self.x + 1 + column, self.y, char, ground)
 		if focused and self.editing and inner:
-			mark = min(self.cursor, inner - 1)
 			if self.cursor_lit():
 				lit = focus_prefix(True, cap, fg=ink) or ground
-				canvas.draw_char(self.x + 1 + mark, self.y, chars[mark], lit)
+				canvas.draw_char(self.x + 1 + caret, self.y, chars[caret], lit)
 
 class SelectField(Widget):
 	"""`< option >` cycler: left/right/Enter move through the options."""
