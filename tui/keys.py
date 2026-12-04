@@ -8,6 +8,10 @@ Raw (cbreak) mode, key decoding and a background reader, generalised from
 Tokens: up, down, left, right, home, end, pageup, pagedown, enter, esc,
 backspace, delete, tab, shift-tab, space, ctrl-a .. ctrl-z, or the character
 itself. A bare ESC is told apart from an escape sequence by a short read timeout.
+An unmapped Windows special key (`\\x00`/`\\xe0` plus a byte the table does not
+know) is dropped here and the next key is read, so a consumer never sees a
+`None` - which a loop reads as EOF - or a wrong action from a key it does not
+understand.
 SGR mouse reports (`ESC [ < b ; x ; y M/m`) come back as `mouse:...` tokens from
 `tui.mouse.token()` instead of collapsing to `esc`; every other token is
 unchanged.
@@ -77,6 +81,11 @@ _WINDOWS_SPECIAL = {
 	";": "f1", "<": "f2", "=": "f3", ">": "f4", "?": "f5",
 	"@": "f6", "A": "f7", "B": "f8", "C": "f9", "D": "f10",
 }
+
+# A key this layer ignores on purpose. It never leaves the module: `read_key()`
+# keeps reading so a consumer only ever sees a real token, `None` (timeout or
+# EOF) or nothing at all.
+_DROP = object()
 
 
 def decode_key(text):
@@ -327,13 +336,25 @@ def _read_key_windows(timeout=None):
 	import msvcrt
 
 	deadline = None if timeout is None else time.monotonic() + timeout
-	while not msvcrt.kbhit():
+	while True:
+		while not msvcrt.kbhit():
+			if deadline is not None and time.monotonic() >= deadline:
+				return None
+			time.sleep(0.01)
+		token = _windows_token(msvcrt)
+		if token is not _DROP:
+			return token
+		# An unmapped special was swallowed: keep waiting for the next key, but
+		# never past the caller's deadline.
 		if deadline is not None and time.monotonic() >= deadline:
 			return None
-		time.sleep(0.01)
+
+
+def _windows_token(msvcrt):
+	"""Decode one pending console byte group; `_DROP` when it maps to nothing."""
 	first = msvcrt.getch()
 	if first in (b"\x00", b"\xe0"):
-		return _WINDOWS_SPECIAL.get(msvcrt.getch().decode("latin-1", "ignore"))
+		return _WINDOWS_SPECIAL.get(msvcrt.getch().decode("latin-1", "ignore"), _DROP)
 	# With ENABLE_VIRTUAL_TERMINAL_INPUT the console hands over the bytes of a
 	# cursor/function/mouse sequence (`ESC [ A`) instead of a `\x00`/`\xe0`
 	# scan code, so it has to be assembled and decoded like a POSIX sequence.
@@ -341,7 +362,8 @@ def _read_key_windows(timeout=None):
 	# `esc` instead of blocking for the rest of a sequence.
 	if first == b"\x1b":
 		return _decode_escape_with(lambda: _read_more_windows(msvcrt))
-	return decode_key(first.decode("utf-8", "ignore"))
+	token = decode_key(first.decode("utf-8", "ignore"))
+	return _DROP if token is None else token
 
 
 def _read_more_windows(msvcrt):
