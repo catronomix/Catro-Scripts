@@ -127,6 +127,23 @@ class AlignedFieldsTest(unittest.TestCase):
         self.assertEqual(field.width, max(8, (70 - 6) - (2 + 4 + label + 1)))
 
 
+class NarrowWidthTest(unittest.TestCase):
+    """#121 nit: a narrow pane shrinks the field instead of overpainting."""
+
+    def test_the_field_stays_inside_a_60_column_pane(self):
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--abcdefghijklmnopqrst")
+        rows = argspec.rows_from_spec(argspec.serialize(parser))
+        width = 60 - 60 // 3 - 1  # the 39-column right pane
+        state = {"items": [_item(rows)], "focus": 0, "right_width": width}
+        panel = views_tui._args_panel(state, width, _cap())
+        field = panel["rows"][0]["field"]
+        start = 2 + 4 + panel["label_width"] + 1
+        self.assertGreaterEqual(field.width, 1)
+        self.assertLessEqual(start + field.width, width - 4,
+                             "the field paints over the right frame border")
+
+
 class PlainInfoTest(unittest.TestCase):
     """#120: the browse pane lists args plainly, with no check widgets."""
 

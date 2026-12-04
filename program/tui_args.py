@@ -36,7 +36,9 @@ def _args_panel(state, width, cap):
 	# Row line: marker(2) + check(4) + label + gap(1); the panel keeps 6 columns
 	# for its own padding, so the field gets whatever is left.
 	start = 2 + 4 + label_width + 1
-	field_width = max(8, (width - 6) - start)
+	# No floor larger than the room left: a narrow pane must shrink the field
+	# rather than paint it over the frame (#121 nit).
+	field_width = max(1, (width - 6) - start)
 	rows = []
 	for spec in specs:
 		row = {"name": spec["name"], "spec": spec, "check": None,
