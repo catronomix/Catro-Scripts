@@ -30,6 +30,8 @@ Layout:
 	widgets   buttons, fields, list, scrollbar (re-exports widgetkit)
 	progress  Spinner, ProgressBar, LiveRegion
 	output    captured child output reduced to plain lines
+	conpty    optional PTY transport seam (pywinpty on Windows, stdlib pty otherwise)
+	vtscreen  optional pyte-backed VT screen model and Canvas blit
 	pager     paged output
 	hyperlink OSC 8 clickable links (wrap/supported/paint/is_openable)
 	loop      FrameLoop, ScreensaverHost
@@ -39,7 +41,9 @@ change, no third-party import. Submodules keep their module names as attributes
 (`tui.palette` is the module; use `tui.palette.palette()` for the palette dict),
 and the common helpers are re-exported at the top level. `tui.chrome` is the
 page-chrome module and its helpers are re-exported by name; `tui.page` is still
-the pager helper, not a module.
+the pager helper, not a module. `tui.conpty` and `tui.vtscreen` are the optional
+embedded-terminal seams: they carry the pywinpty/pyte imports, so they are
+listed above but imported on demand to keep this package inert.
 
 Usage:
 	from tui import caps, palette, table

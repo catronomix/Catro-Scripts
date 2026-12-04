@@ -37,6 +37,8 @@ per source revision); other scripts fall back to their docstring usage line.
 
 Scripts are standard-library first. A few use optional packages (Pillow, pydub, piexif, decord, ffmpeg, git-filter-repo); `catro-scripts installdeps` installs the Python ones, and each script names what it needs in its own help.
 
+The embedded terminal (issue #112) adds two optional packages: **pywinpty** (MIT) for the Windows pseudo-terminal transport and **pyte** (LGPL-3.0, used unmodified as a library - never vendored) for the VT screen model. See [`NOTICE`](NOTICE) for attribution and licenses.
+
 ## Help
 
 Every script is self-documenting:

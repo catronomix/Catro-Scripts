@@ -42,6 +42,8 @@ MANUAL_MAPPING = {
 	"fitz": "PyMuPDF",
 	"wx": "wxPython",
 	"pgzero": "pgzero",
+	"winpty": "pywinpty",
+	"pyte": "pyte",
 }
 
 # Automatically handle platform-specific dependencies (e.g., curses on Windows)

@@ -1,0 +1,163 @@
+# PTY transport seam: one child, one pseudo-terminal
+"""
+			PTY TRANSPORT
+			=============
+Stage A of the embedded-terminal work: the smallest swappable seam between a
+child process and the VT screen adapter (`tui.vtscreen`). `spawn()` returns a
+handle with `pump()`/`write()`/`resize()`/`close()`; the pane controller
+(stage B) owns the pump thread, key forwarding and kill chords, and the
+launcher wiring is stage C.
+
+Windows uses pywinpty (`winpty.PtyProcess`, MIT); POSIX uses the stdlib `pty`
+module. Both imports happen inside `spawn()`, so importing `tui` stays inert and
+a host without the optional wheel only fails when it actually asks for a pty.
+
+Start failure is one `TransportError` - missing wheel, no pty device or a
+refused spawn - so the pane can show that message and offer the exit-to-shell
+button (stage C). After a successful start nothing is swallowed: a broken
+handle raises instead of looking like an empty screen.
+
+Usage:
+	from tui import conpty
+	term = conpty.spawn(["catro-scripts", "help"], columns=80, lines=24)
+"""
+
+import os
+
+_WINDOWS = os.name == "nt"
+
+
+class TransportError(RuntimeError):
+	"""A pseudo-terminal could not be created or is no longer usable."""
+
+
+def spawn(argv, columns=80, lines=24, cwd=None, env=None):
+	"""Start `argv` on a new pty of the given size; raises `TransportError`."""
+	argv = [str(part) for part in argv]
+	if _WINDOWS:
+		return _spawn_winpty(argv, columns, lines, cwd, env)
+	return _spawn_posix(argv, columns, lines, cwd, env)
+
+
+def _spawn_winpty(argv, columns, lines, cwd, env):
+	try:
+		from winpty import PtyProcess
+	except ImportError as error:
+		raise TransportError(
+			"pywinpty is not installed; run `catro-scripts installdeps`") from error
+	try:
+		process = PtyProcess.spawn(argv, cwd=cwd, env=env,
+								   dimensions=(lines, columns))
+	except Exception as error:
+		raise TransportError(
+			"could not start a pseudo-terminal: {}".format(error)) from error
+	return _WinPty(process)
+
+
+class _WinPty:
+	"""pywinpty handle: `winpty` decodes UTF-8 itself, so `pump` re-encodes."""
+
+	def __init__(self, process):
+		self._process = process
+
+	def pump(self, size=65536):
+		"""Bytes available from the child; empty at end of stream."""
+		try:
+			text = self._process.read(size)
+		except EOFError:
+			return b""
+		return text.encode("utf-8", "replace")
+
+	def write(self, data):
+		self._process.write(_text(data))
+
+	def resize(self, columns, lines):
+		self._process.setwinsize(lines, columns)
+
+	def close(self, force=False):
+		self._process.close(force=force)
+
+	def alive(self):
+		return bool(self._process.isalive())
+
+
+def _spawn_posix(argv, columns, lines, cwd, env):
+	import pty
+
+	try:
+		pid, fd = pty.fork()  # the child gets the slave as its stdin/stdout
+	except OSError as error:
+		raise TransportError(
+			"could not start a pseudo-terminal: {}".format(error)) from error
+	if pid == 0:  # child
+		if cwd:
+			os.chdir(cwd)
+		try:
+			os.execvpe(argv[0], argv, os.environ if env is None else env)
+		finally:
+			os._exit(127)  # exec failed; never return into the pane's code
+	term = _PosixPty(pid, fd)
+	term.resize(columns, lines)
+	return term
+
+
+class _PosixPty:
+	"""stdlib `pty` handle around the master fd and the forked child pid."""
+
+	def __init__(self, pid, fd):
+		self._pid = pid
+		self._fd = fd
+		self._status = None
+
+	def pump(self, size=65536):
+		try:
+			return os.read(self._fd, size)
+		except OSError:
+			return b""  # EIO is how a closed pty master reports EOF on Linux
+
+	def write(self, data):
+		os.write(self._fd, _bytes(data))
+
+	def resize(self, columns, lines):
+		import fcntl
+		import struct
+		import termios
+
+		size = struct.pack("HHHH", lines, columns, 0, 0)
+		fcntl.ioctl(self._fd, termios.TIOCSWINSZ, size)
+
+	def close(self, force=False):
+		try:
+			os.close(self._fd)
+		finally:
+			if self._status is None:
+				_terminate_group(self._pid, force)
+
+	def alive(self):
+		if self._status is None:
+			self._status = _wait_status(self._pid)
+		return self._status is None
+
+
+def _terminate_group(pid, force):
+	import signal
+
+	signum = signal.SIGKILL if force else signal.SIGTERM
+	try:
+		os.killpg(pid, signum)
+	except OSError:
+		pass
+
+
+def _wait_status(pid):
+	"""`None` while the child runs, else its wait status."""
+	done, status = os.waitpid(pid, os.WNOHANG)
+	return status if done else None
+
+
+def _text(data):
+	return data.decode("utf-8", "replace") if isinstance(data, bytes) else str(data)
+
+
+def _bytes(data):
+	return data if isinstance(data, bytes) else str(data).encode("utf-8")

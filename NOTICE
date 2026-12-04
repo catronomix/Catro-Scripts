@@ -1,0 +1,25 @@
+# Third-party notices
+
+catro-scripts itself is released into the public domain (see `LICENSE`). It
+depends on the optional packages below without vendoring them: they are
+installed from PyPI by `catro-scripts installdeps` and imported at run time.
+
+## pywinpty
+
+- Version: 3.1.x
+- License: MIT
+- Used by: `tui/conpty.py` (module name `winpty`), Windows pseudo-terminal transport
+- Project: https://github.com/andfoy/pywinpty
+
+## pyte
+
+- Version: 0.8.2
+- License: LGPL-3.0
+- Used by: `tui/vtscreen.py`, VT screen model (main/alternate buffers, cursor,
+  scrollback)
+- Project: https://github.com/selectel/pyte
+
+pyte is used unmodified as an installed library (dynamic linking): its source is
+not copied into this repository and it stays replaceable by the user. The
+adapter wraps it behind one module so the dependency can be swapped without
+touching callers.
