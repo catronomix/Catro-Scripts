@@ -4,8 +4,10 @@
 			================================
 The view a bare `catro-scripts` opens on a terminal: a masthead, a thin left
 column of script and action buttons plus the utility rows, and a right pane that
-explains the focused item (description, usage, argument checklist and the exact
-command line). Everything paints through `tui` chrome/widgets on a `Canvas`, so
+explains the focused item: a script gets its description, usage, argument
+checklist and exact command line; a saved action is read-only and shows its name,
+description and stored command. Everything paints through `tui` chrome/widgets
+on a `Canvas`, so
 the palette, colour levels, ASCII fallback, themes and mouse reporting apply
 unchanged.
 
@@ -144,14 +146,20 @@ def _item_args(item):
 
 
 def _action_item(name, details):
+	"""A saved macro: name, description and its fixed command (#107).
+
+	The macro's `command` used to be handed to the pane as a "usage" line, so
+	`_arguments()` scraped flags and placeholders out of it and painted them as
+	editable argument rows. It is a single opaque shell string, not an argv
+	contract, so it stays in its own read-only `command` field.
+	"""
 	entry = details if isinstance(details, dict) else {}
-	command = str(entry.get("command") or "")
+	command = str(entry.get("command") or "").strip()
 	description = str(entry.get("description") or "No description")
-	usage = [command] if command else []
 	return {
 		"kind": "action", "id": name, "label": name,
 		"description": description, "path": action.ACTIONS_FILE, "doc": "",
-		"usage": usage, "args": _arguments(usage),
+		"usage": [], "args": [], "command": command,
 	}
 
 
@@ -311,6 +319,15 @@ def _browse_rows(item, width, cap):
 	rows = []
 	for line in tui.wrap(item["description"], max(1, width - 6)):
 		rows.append(_ink(line, cap))
+	if item["kind"] == "action":
+		# #107: a macro shows name (panel title), description and command only:
+		# no USAGE block, no argument checklist, no key hint.
+		command = item.get("command") or "catro-scripts . " + item["id"]
+		rows.append("")
+		rows.append(_ink("COMMAND", cap, fg="header-fg", bold=True))
+		for line in tui.wrap(command, max(1, width - 6)):
+			rows.append(_ink(line, cap, fg="fg-accent"))
+		return rows
 	if item["usage"]:
 		rows.append("")
 		rows.append(_ink("USAGE", cap, fg="header-fg", bold=True))
@@ -830,7 +847,10 @@ def _move_history(state, step):
 def _activate(state, direct=False):
 	item = state["items"][state["focus"]]
 	kind = item["kind"]
-	if kind in ("script", "action"):
+	if kind == "action":
+		# #107: an action is read-only, so ENTER runs its macro as saved.
+		return ("run", "action", item["id"], [])
+	if kind == "script":
 		if direct and _runs_immediately(item):
 			return ("run", kind, item["id"], [])
 		state["mode"] = "args"
@@ -1054,8 +1074,10 @@ def _browse_key(state, key):
 			state["mode"] = "browse"
 			state["args"] = None
 		else:
+			# TAB only opens a pane; an action just shows its read-only card
+			# (running it is ENTER/RIGHT), a script/utility opens its screen.
 			_activate(state) if state["items"][state["focus"]]["kind"] in (
-				"script", "action", "history", "options") else None
+				"script", "history", "options") else None
 		return None
 	if key in ("enter", "space"):
 		return _activate(state, direct=True) if pane == "left" else None

@@ -561,6 +561,27 @@ class LauncherViewTest(unittest.TestCase):
 		self.assertEqual(self.views.handle(state, "enter"),
 						 ("run", "script", "tool", ["D:\\Videos\\clip.mp4"]))
 
+	def test_an_action_card_is_name_description_and_command_only(self):
+		"""#107: a macro is read-only: no USAGE block, no scraped arg rows."""
+		actions = {"deploy": {"command": "run --target prod [dir]",
+							  "description": "Deploy the build"}}
+		items = self.views.build_items(self.RECORDS, actions)
+		index = len(self.RECORDS)
+		state = {"items": items, "focus": index, "offset": 0,
+				 "mode": "browse"}
+		screen = self.Screen()
+		self.views.draw(screen, state, self.cap())
+		text = tui.strip_ansi(screen.getvalue())
+		self.assertEqual(items[index]["label"], "deploy")
+		self.assertEqual(items[index]["args"], [])
+		self.assertIn("Deploy the build", text)
+		self.assertIn("run --target prod [dir]", text)
+		self.assertNotIn("USAGE", text)
+		self.assertNotIn("ARGUMENTS", text)
+		self.assertNotIn("ENTER runs immediately", text)
+		self.assertEqual(self.views.handle(state, "enter"),
+						 ("run", "action", "deploy", []))
+
 	def test_newfile_args_come_from_its_argparse_definitions(self):
 		"""#80: real flags and hints, not the docstring usage tokens."""
 		records = ({"id": "newfile", "name": "NEWFILE", "size": 0,
