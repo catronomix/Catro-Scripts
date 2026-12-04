@@ -298,11 +298,11 @@ class WindowsKeyTests(unittest.TestCase):
 		def getch(self):
 			return self._bytes.pop(0)
 
-	def read(self, *bytes_):
+	def read(self, *bytes_, timeout=0.2):
 		with mock.patch.dict(sys.modules,
 							 {"msvcrt": self.FakeMsvcrt(*bytes_)}), \
 				mock.patch.object(keys, "os", SimpleNamespace(name="nt")):
-			return keys.read_key(timeout=0.2)
+			return keys.read_key(timeout=timeout)
 
 	def test_windows_vt_arrows_decode_as_up(self):
 		# Once ENABLE_VIRTUAL_TERMINAL_INPUT is on, the console sends the
@@ -319,6 +319,14 @@ class WindowsKeyTests(unittest.TestCase):
 
 	def test_windows_lone_escape_stays_esc(self):
 		self.assertEqual(self.read(b"\x1b"), "esc")
+
+	def test_unmapped_special_is_dropped_not_none(self):
+		# An unmapped scan code used to return None, which the pager read as
+		# EOF and left. It must be swallowed so the next real key arrives.
+		self.assertEqual(self.read(b"\x00", b"!", b"\xe0", b"P"), "down")
+
+	def test_unmapped_special_times_out_as_none(self):
+		self.assertIsNone(self.read(b"\x00", b"!", timeout=0.01))
 
 
 class ImportSafetyTests(unittest.TestCase):
