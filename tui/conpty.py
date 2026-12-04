@@ -83,6 +83,10 @@ class _WinPty:
 	def alive(self):
 		return bool(self._process.isalive())
 
+	@property
+	def pid(self):
+		return self._process.pid
+
 
 def _spawn_posix(argv, columns, lines, cwd, env):
 	import pty
@@ -140,6 +144,10 @@ class _PosixPty:
 		if self._status is None:
 			self._status = _wait_status(self._pid)
 		return self._status is None
+
+	@property
+	def pid(self):
+		return self._pid
 
 
 _REAP_ATTEMPTS = 20
