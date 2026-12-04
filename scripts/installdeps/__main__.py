@@ -49,6 +49,7 @@ PACKAGE_MAP = {
 	"fitz": "PyMuPDF",
 	"wx": "wxPython",
 	"pgzero": "pgzero",
+	"pytest": "pytest",
 }
 
 if os.name == "nt":
