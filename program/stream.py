@@ -23,6 +23,10 @@ Empty reads are not EOF on their own: pywinpty returns `""` for an internal
 ignore marker while the child is still alive, so the pump loop only ends when
 `alive()` is false. Queued bytes are always drained first.
 
+The transport and screen modules are imported inside `start()`, so importing
+the launcher never pulls pywinpty or pyte; a host without them gets a normal
+`start-failed` message instead of an import crash.
+
 `kill_tree()` is the approved taskkill path on Windows: `taskkill /PID <pid> /T`
 first, then `/F` after the grace expires; POSIX goes through `conpty.close()`,
 which already escalates SIGTERM to SIGKILL and reaps. The whole escalation runs
@@ -42,8 +46,6 @@ import subprocess
 import threading
 import time
 
-from tui import conpty, vtscreen
-
 IDLE = "idle"
 RUNNING = "running"
 EXITED = "exited"
@@ -59,7 +61,7 @@ class Session:
 	"""One embedded child: start, pump, feed, write, resize, kill, close."""
 
 	def __init__(self, scrollback=2000, spawn=None, runner=None, grace=_GRACE):
-		self._spawn = spawn or conpty.spawn
+		self._spawn = spawn
 		self._runner = runner or subprocess.run
 		self._scrollback = scrollback
 		self._grace = grace
@@ -76,6 +78,16 @@ class Session:
 		"""Spawn the child and begin pumping; False when the start failed."""
 		if self.status == RUNNING:
 			raise RuntimeError("session already running")
+		try:
+			# The transport and screen wheels are optional: import them here so
+			# the launcher still runs on a host without them, and a missing
+			# package is a normal start failure the pane can explain.
+			from tui import conpty, vtscreen
+		except ImportError as error:
+			self.status = START_FAILED
+			self.error = ("the embedded-terminal libraries are missing: {} "
+						  "(run `catro-scripts installdeps`)".format(error))
+			return False
 		# A restart is a new run: the previous queue, error and pump thread must
 		# not leak into it. The generation also stops an old pump that is still
 		# winding down from writing into the new queue or changing its status.
@@ -85,8 +97,8 @@ class Session:
 		self.error = None
 		self._thread = None
 		try:
-			term = self._spawn(argv, columns=columns, lines=lines,
-							   cwd=cwd, env=env)
+			term = (self._spawn or conpty.spawn)(
+				argv, columns=columns, lines=lines, cwd=cwd, env=env)
 		except conpty.TransportError as error:
 			self.status = START_FAILED
 			self.error = str(error)

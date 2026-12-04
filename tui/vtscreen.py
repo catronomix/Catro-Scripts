@@ -16,9 +16,9 @@ enter (47/1047/1049) and restores them on exit. No scrollback is recorded while
 the alternate buffer is active, matching xterm.
 
 Byte input is decoded through one incremental UTF-8 decoder, so a multi-byte
-glyph split across two `pump()` chunks still renders. Cursor painting and the
-2000-line scrollback viewer belong to stage B; this module only supplies the
-model and the blit.
+glyph split across two `pump()` chunks still renders. `lines()` exposes the
+retained history plus the visible grid, and `blit(..., offset=...)` paints a
+line viewport into it, so the launcher pane can tail-follow and scroll back.
 
 Usage:
 	vt = VTScreen(80, 24)
@@ -67,15 +67,43 @@ class VTScreen:
 		"""True while the child is on the alternate screen."""
 		return self.screen.alt
 
-	def blit(self, canvas, x=0, y=0, width=None, height=None):
-		"""Paint the visible grid into a Canvas region, clipped on both sides."""
+	@property
+	def total(self):
+		"""Retained lines: the scrollback history followed by the visible grid."""
+		return len(self.lines())
+
+	def lines(self):
+		"""Every retained line, oldest first, then the visible grid rows."""
 		screen = self.screen
-		width = screen.columns if width is None else min(width, screen.columns)
-		height = screen.lines if height is None else min(height, screen.lines)
+		return list(screen.history.top) + [screen.buffer[row]
+										   for row in range(screen.lines)]
+
+	@property
+	def cursor(self):
+		"""(column, line) of the child's visible cursor, or None."""
+		cursor = self.screen.cursor
+		if getattr(cursor, "hidden", True):
+			return None
+		return cursor.x, cursor.y
+
+	def blit(self, canvas, x=0, y=0, width=None, height=None, offset=None):
+		"""Paint a grid or history viewport into a Canvas region.
+
+		`offset` is the first retained line to show (None follows the tail of
+		the visible grid); both sides are clipped to the target region.
+		"""
+		screen = self.screen
+		width = screen.columns if width is None else width
+		height = screen.lines if height is None else height
 		height = min(height, max(0, canvas.height - y))
 		width = min(width, max(0, canvas.width - x))
-		for row in range(height):
-			line = screen.buffer[row]
+		if offset is None:
+			rows = [screen.buffer[row] for row in range(min(height, screen.lines))]
+		else:
+			lines = self.lines()
+			start = max(0, min(int(offset), max(0, len(lines) - height)))
+			rows = lines[start:start + height]
+		for row, line in enumerate(rows):
 			for column in range(width):
 				cell = line[column]
 				canvas.draw_char(x + column, y + row, cell.data, _sgr(cell))

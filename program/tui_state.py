@@ -112,7 +112,8 @@ def _ensure(state):
 	state.setdefault("left_hits", {})
 	state.setdefault("right_hits", {})
 	state.setdefault("right_widgets", [])
-	state.setdefault("output", None)
+	state.setdefault("stream", None)
+	state.setdefault("canvas", None)
 
 
 def _print_history(cap):

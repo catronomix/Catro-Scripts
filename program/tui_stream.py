@@ -1,0 +1,237 @@
+# Launcher streaming pane: run an embedded child on a pty, keys in, output live
+"""
+			LAUNCHER STREAM
+			===============
+Always-stream for embedded runs (#112): the launcher never captures a run into
+a text blob. `_stream_run()` spawns `program.stream.Session` on the command's
+argv and switches to `mode == "stream"`; every frame `paint()` drains what the
+child has written, blits the `tui.vtscreen` region and repaints the pane, so
+fullscreen TUIs keep working un-degraded.
+
+Input is char-forward by default: `_stream_key()` encodes one token through
+`tui.vtinput` and writes it to the child, so no batching or coalescing happens
+while the session is live. The two local kill chords (`pause`, `ctrl-q`) are
+checked first and never forwarded - they kill the child tree immediately. A
+plain Pause is the chord too because a Windows terminal cannot report Ctrl on
+that scan code; the pane help line says so.
+
+When the child ends (exit or kill) the pane keeps the screen for review:
+UP/DOWN, PgUp/PgDn, Home and End scroll the `VTScreen` history; ENTER, SPACE,
+ESC, LEFT or Q returns to the launcher. A start failure is owned here too: the
+pane paints the transport error and a "Run in shell" button, and pressing it
+returns the `shell-run` choice so the launcher exits and runs the command in
+the shell directly.
+"""
+
+import sys
+
+import tui
+
+from program import dispatch, stream, stream_options
+from program.tui_browse import _ink
+from program.tui_state import _flag, remember
+from tui import config, vtinput
+
+FRAME_PAUSE = 0.05  # seconds a live frame waits for one key before repainting
+_SCROLL_KEYS = ("up", "down", "pageup", "pagedown", "home", "end")
+
+
+def _embedded(item):
+	"""Whether the item's `[tui]` toggle asks for output in the right pane."""
+	return _flag(item.get("terminal", "inline") + "_terminal", False)
+
+
+def _item_for(state, kind, name):
+	"""The item a returned run tuple names."""
+	for item in state["items"]:
+		if item["kind"] == kind and item["id"] == name:
+			return item
+	return None
+
+
+def _child_size(width, height):
+	"""The child's pty size: the panel interior minus its one help line."""
+	return max(1, width - 2), max(1, height - 3)
+
+
+def _initial_size(state):
+	"""The pane size from the last painted frame, before the first resize."""
+	return _child_size(state.get("right_width") or 60,
+					   state.get("right_height") or 20)
+
+
+def _stream_run(state, choice):
+	"""Open the streaming pane for one run; False keeps the shell-run path.
+
+	A fresh `Session` is built for every run, so a previous screen or error can
+	never leak into a restart and a start failure has no stale grid to paint.
+	"""
+	_, kind, name, extra = choice
+	item = _item_for(state, kind, name)
+	if item is None or not _embedded(item):
+		return False
+	columns, lines = _initial_size(state)
+	session = stream.Session(scrollback=stream_options.scrollback())
+	argv = (dispatch.command("action", ["run", name, *extra])
+			if kind == "action" else dispatch.command(name, extra))
+	if argv is None:
+		session.status = stream.START_FAILED
+		session.error = 'script "{}" not found'.format(name)
+	else:
+		session.start(argv, columns, lines)
+	state["stream"] = {"session": session, "choice": choice, "id": name,
+					   "scroll": None, "page": lines, "size": None}
+	state["mode"] = "stream"
+	state["pane"] = "right"
+	if not remember(kind, name):
+		sys.stderr.write(tui.status(
+			"warn", "Could not save history to " + str(config.path())) + "\n")
+	return True
+
+
+def _leave(state):
+	"""Return to the launcher and let the transport wind down off-frame."""
+	info = state.get("stream") or {}
+	session = info.get("session")
+	if session is not None:
+		session.close()
+	state["stream"] = None
+	state["mode"] = "browse"
+	state["pane"] = "left"
+
+
+def _shell_run(state):
+	"""The exit-to-shell choice: the launcher runs it after leaving the TUI."""
+	_, kind, name, extra = state["stream"]["choice"]
+	state["stream"] = None
+	state["mode"] = "browse"
+	state["pane"] = "left"
+	return ("shell-run", kind, name, extra)
+
+
+def _scroll(info, session, key):
+	"""Move the review viewport; reaching the bottom re-latches tail-follow."""
+	page = max(1, info.get("page") or 1)
+	total = session.screen.total if session.screen is not None else 0
+	last = max(0, total - page)
+	if key == "home":
+		offset = 0
+	elif key == "end":
+		info["scroll"] = None
+		return
+	else:
+		offset = last if info.get("scroll") is None else int(info["scroll"])
+		offset += {"up": -1, "down": 1, "pageup": -page, "pagedown": page}[key]
+	info["scroll"] = None if offset >= last else max(0, offset)
+
+
+def _stream_key(state, key):
+	"""One pane key: kill chords first, then child bytes, then review keys."""
+	info = state.get("stream")
+	if info is None:
+		state["mode"] = "browse"
+		return None
+	session = info["session"]
+	if session.status == stream.START_FAILED:
+		if key in ("enter", "space"):
+			return _shell_run(state)
+		if key in ("esc", "left", "q"):
+			_leave(state)
+		return None
+	data = vtinput.encode(key)
+	if data is vtinput.KILL:
+		session.kill_tree()
+		return None
+	if session.alive:
+		if data:
+			session.write(data)
+		return None
+	if key in _SCROLL_KEYS:
+		_scroll(info, session, key)
+		return None
+	if key in ("enter", "space", "esc", "left", "q"):
+		_leave(state)
+	return None
+
+
+def _ensure_size(session, info, columns, lines):
+	"""Resize the child when the pane's interior changed."""
+	if info.get("size") == (columns, lines):
+		return
+	info["size"] = (columns, lines)
+	session.resize(columns, lines)
+
+
+def paint(canvas, state, x, y, width, height, cap, blit):
+	"""Paint the streaming pane: frame, live grid, help line or error button."""
+	info = state["stream"]
+	session = info["session"]
+	columns, lines = _child_size(width, height)
+	_ensure_size(session, info, columns, lines)
+	if session.screen is not None:
+		# Drain even after exit: the last chunks (a final line, an error) are
+		# queued before the pump notices the child is gone.
+		session.feed()
+	rows = max(0, height - 2)
+	frame = tui.panel("TERMINAL: " + info["id"], [""] * rows, width=width,
+					  cap=cap, active=True)
+	for offset, line in enumerate(frame.splitlines()[:height]):
+		blit(canvas, x, y + offset, line, width)
+	if session.status == stream.START_FAILED:
+		_paint_failure(canvas, session, x + 1, y + 1, width - 2, rows, cap, blit)
+		return
+	page = max(1, min(lines, rows))
+	info["page"] = page
+	if session.screen is not None:
+		total = session.screen.total
+		last = max(0, total - page)
+		offset = info.get("scroll")
+		if offset is None:
+			offset = last
+		else:
+			offset = max(0, min(int(offset), last))
+			if offset >= last:
+				info["scroll"] = None  # re-latch tail-follow at the bottom
+		session.screen.blit(canvas, x + 1, y + 1, width - 2, page,
+							offset=offset)
+		if offset == last:
+			_draw_cursor(canvas, session, x + 1, y + 1, width - 2, page, cap)
+	_help_line(canvas, session, x + 1, y + 1 + page, width - 2, cap, blit)
+
+
+def _draw_cursor(canvas, session, x, y, width, height, cap):
+	"""Paint the child's cursor as a reverse-video cell on the tail view."""
+	cursor = session.screen.cursor if session.status == stream.RUNNING else None
+	if cursor is None or cursor[0] >= width or cursor[1] >= height:
+		return
+	cell = session.screen.screen.buffer[cursor[1]][cursor[0]].data or " "
+	canvas.draw_char(x + cursor[0], y + cursor[1], cell,
+					 tui.palette.prefix(reverse=True, cap=cap))
+
+
+def _help_line(canvas, session, x, y, width, cap, blit):
+	"""The pane's key hint: kill chords while live, scroll keys in review."""
+	if session.alive:
+		text = ("Keys go to the child. PAUSE or Ctrl-Q kills it "
+				"(a plain Pause kills too).")
+	elif session.status == stream.START_FAILED:
+		return
+	else:
+		text = ("{}: UP/DOWN PgUp/PgDn Home/End scroll, ENTER or ESC "
+				"returns.".format(session.status.upper()))
+	blit(canvas, x, y, tui.status("info", text, width=width, bg="bg-inside",
+								  cap=cap), width)
+
+
+def _paint_failure(canvas, session, x, y, width, rows, cap, blit):
+	"""The start-failure surface: the transport message plus its button."""
+	blit(canvas, x, y, tui.status(
+		"error", "Could not start the terminal", width=width,
+		bg="bg-inside", cap=cap), width)
+	lines = tui.wrap(session.error or "the command could not be started",
+					 max(1, width - 1))
+	for offset, line in enumerate(lines[:max(0, rows - 3)]):
+		blit(canvas, x, y + 1 + offset, _ink(line, cap), width)
+	button = min(y + rows - 1, y + len(lines[:max(0, rows - 3)]) + 2)
+	blit(canvas, x, button, tui.button("Run in shell", focused=True, cap=cap),
+		 width)

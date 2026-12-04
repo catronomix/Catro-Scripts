@@ -51,6 +51,7 @@ if str(Path(__file__).resolve().parent) not in sys.path:
 	sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import tui  # noqa: E402  (import after sys.path setup)
+from program import tui_stream  # noqa: E402  (the streaming pane under test)
 from scripts.keygen import __main__ as keygen  # noqa: E402  (picker marker)
 from support import clean_env, module_isolation  # noqa: E402  (test helper, not production)
 
@@ -107,7 +108,7 @@ class NoPrivateAnsiTest(unittest.TestCase):
 				"program/__main__.py", "program/views_list.py",
 				"program/views_help.py", "program/views_tui.py",
 				"program/tui_args.py", "program/tui_browse.py",
-				"program/tui_options.py", "program/tui_output.py",
+				"program/tui_options.py", "program/tui_stream.py",
 				"program/tui_paint.py",
 				"scripts/action/__main__.py", "scripts/count/__main__.py",
 				"scripts/oc/__main__.py", "scripts/oc_volta/__main__.py",
@@ -205,7 +206,8 @@ class ThemedOutputTest(unittest.TestCase):
 	# Program plumbing, not a command page: no user-facing output of its own.
 	PROGRAM_INTERNALS = ("program/__init__.py", "program/dispatch.py",
 						 "program/tui_state.py", "program/__main__.py",
-						 "program/stream.py", "program/stream_options.py")
+						 "program/stream.py", "program/stream_options.py",
+						 "program/tui_stream.py")
 
 	# Full-screen engines: they own the whole screen (curses, the alternate
 	# screen or the plugin canvas) and paint their frame from the palette, so
@@ -420,6 +422,54 @@ class ScreensaverMenuTest(unittest.TestCase):
 		out = stream.getvalue()
 		self.assertIn(tui.screen.CURSOR_SHOW, out)
 		self.assertIn(tui.screen.ALT_SCREEN_OFF, out)
+
+
+class FakeStreamSession:
+	"""A recorded pty session: chunks out, writes/resizes in, no real child."""
+
+	def __init__(self, scrollback=2000):
+		self.scrollback = scrollback
+		self.chunks = []
+		self.written = []
+		self.sizes = []
+		self.closed = False
+		self.status = "idle"
+		self.error = None
+		self.screen = None
+
+	def start(self, argv, columns=80, lines=24, cwd=None, env=None):
+		from tui import vtscreen
+		self.argv = argv
+		self.screen = vtscreen.VTScreen(columns, lines, scrollback=self.scrollback)
+		self.sizes.append((columns, lines))
+		self.status = "running"
+		return True
+
+	@property
+	def alive(self):
+		return self.status == "running"
+
+	def feed(self):
+		total = 0
+		while self.chunks:
+			chunk = self.chunks.pop(0)
+			self.screen.feed(chunk)
+			total += len(chunk)
+		return total
+
+	def write(self, data):
+		self.written.append(data)
+
+	def resize(self, columns, lines):
+		self.sizes.append((columns, lines))
+		if self.screen is not None:
+			self.screen.resize(columns, lines)
+
+	def kill_tree(self, wait=False):
+		self.status = "killed"
+
+	def close(self, blocking=False):
+		self.closed = True
 
 
 class LauncherViewTest(unittest.TestCase):
@@ -739,7 +789,7 @@ class LauncherViewTest(unittest.TestCase):
 		self.assertIs(state["saved"], False)
 		self.assertIn("[warn]", screen.getvalue())
 
-	def test_options_pane_shows_exactly_seven_controls_one_per_row(self):
+	def test_options_pane_shows_exactly_eight_controls_one_per_row(self):
 		state = self.state()
 		state["focus"] = [item["kind"] for item in state["items"]].index(
 			"options")
@@ -747,11 +797,11 @@ class LauncherViewTest(unittest.TestCase):
 		screen = self.Screen()
 		self.views.draw(screen, state, self.cap())
 		rows = state["options"]["rows"]
-		self.assertEqual(len(rows), 7)
+		self.assertEqual(len(rows), 8)
 		text = tui.text.strip_ansi(screen.getvalue())
 		lines = text.splitlines()
 		labels = ["Theme", "Inline scripts: use embedded terminal",
-				  "TUI scripts: use embedded terminal",
+				  "TUI scripts: use embedded terminal", "Scrollback lines:",
 				  "Print command history on close", "Preferred editor:",
 				  "Save history"]
 		hits = []
@@ -761,7 +811,7 @@ class LauncherViewTest(unittest.TestCase):
 			hits.append(found[0])
 		self.assertEqual(len(set(hits)), len(labels),
 						 "controls must each own a row")
-		self.assertIn("<script filename>", lines[hits[4]])
+		self.assertIn("<script filename>", lines[hits[5]])
 		buttons = [index for index, line in enumerate(lines)
 				   if "Save" in line and "Revert" in line and "Cancel" in line]
 		self.assertEqual(len(buttons), 1, "Save/Revert/Cancel must share a row")
@@ -775,23 +825,23 @@ class LauncherViewTest(unittest.TestCase):
 		self.views.draw(self.Screen(), state, self.cap())
 		rows = state["options"]["rows"]
 		rows[1]["widget"].toggle()          # inline terminal
-		rows[4]["widget"].value = "nano -w"  # editor command
-		rows[5]["limit"].value = "42"        # max entries
-		state["options"]["focus"] = 6        # the buttons row: Save is selected
+		rows[5]["widget"].value = "nano -w"  # editor command
+		rows[6]["limit"].value = "42"        # max entries
+		state["options"]["focus"] = 7        # the buttons row: Save is selected
 		self.views.handle(state, "enter")
 		self.assertIs(state["saved"], True)
 		self.assertEqual(tui.config.get("tui", "inline_terminal"), "1")
 		self.assertEqual(tui.config.get("tui", "editor"), "nano -w")
 		self.assertEqual(tui.config.get("tui", "history_limit"), "42")
-		state["options"]["focus"] = 6
+		state["options"]["focus"] = 7
 		self.views.handle(state, "right")    # Revert
 		self.views.handle(state, "enter")
 		self.assertIsNone(state["options"])
 		self.views.draw(self.Screen(), state, self.cap())
 		reloaded = state["options"]["rows"]
-		self.assertEqual(reloaded[4]["widget"].value, "nano -w",
+		self.assertEqual(reloaded[5]["widget"].value, "nano -w",
 						 "Revert must reload the saved editor command")
-		self.assertEqual(reloaded[5]["limit"].value, "42")
+		self.assertEqual(reloaded[6]["limit"].value, "42")
 
 	def test_options_revert_button_reloads_and_cancel_discards(self):
 		state = self.state()
@@ -799,23 +849,22 @@ class LauncherViewTest(unittest.TestCase):
 			"options")
 		self.views.handle(state, "enter")
 		self.views.draw(self.Screen(), state, self.cap())
-		state["options"]["rows"][4]["widget"].value = "vim"
-		state["options"]["focus"] = 6
+		state["options"]["rows"][5]["widget"].value = "vim"
+		state["options"]["focus"] = 7
 		self.views.handle(state, "right")   # Revert
 		self.views.handle(state, "enter")
 		self.views.draw(self.Screen(), state, self.cap())
-		self.assertEqual(state["options"]["rows"][4]["widget"].value, "")
-		state["options"]["rows"][4]["widget"].value = "vim"
-		state["options"]["focus"] = 6
+		self.assertEqual(state["options"]["rows"][5]["widget"].value, "")
+		state["options"]["rows"][5]["widget"].value = "vim"
+		state["options"]["focus"] = 7
 		self.views.handle(state, "right")   # Revert
 		self.views.handle(state, "right")   # Cancel
 		self.views.handle(state, "enter")
 		self.assertEqual(state["pane"], "left")
 		self.assertIsNone(state["options"])
 
-	def test_embedded_terminal_option_paints_captured_output(self):
-		# The regression for #105: with the matching toggle on, a run keeps the
-		# launcher open and paints the child's stripped output in the right pane.
+	def test_embedded_terminal_option_streams_the_child_in_the_pane(self):
+		# #112 stage C: an embedded run is streamed, never captured into text.
 		tui.config.set("tui", "inline_terminal", "1")
 		state = self.state()
 		state["items"].insert(0, {
@@ -823,33 +872,30 @@ class LauncherViewTest(unittest.TestCase):
 			"path": "", "doc": "", "usage": [], "args": [],
 			"terminal": "inline"})
 		state["focus"] = 0
-		raw = ("\x1b[31mfirst\x1b[0m\r\nsecond\r\n"
-			   "lone\rbreak\r\n"
-			   "\x1b]8;;http://example\x1b\\linked\r\n")
-		with mock.patch.object(self.views.dispatch, "capture",
-							   return_value=(0, raw)):
-			self.assertTrue(self.views._embedded_run(
+		session = FakeStreamSession()
+		with mock.patch.object(tui_stream.stream, "Session",
+							   return_value=session), \
+				mock.patch.object(tui_stream.dispatch, "command",
+								  return_value=["child"]):
+			self.assertTrue(self.views._stream_run(
 				state, ("run", "script", "bare", [])))
+		self.assertEqual(state["mode"], "stream")
+		self.assertEqual(state["pane"], "right")
+		session.chunks.append(
+			b"\x1b[31mfirst\x1b[0m\r\nsecond\r\n")
 		screen = self.Screen()
 		self.views.draw(screen, state, self.cap())
 		text = tui.strip_ansi(screen.getvalue())
 		self.assertIn("first", text)
 		self.assertIn("second", text)
 		self.assertNotIn("[31m", text)
-		# A lone CR breaks the line, and an ST-terminated OSC ends at the ST
-		# instead of eating the rest of the blob.
-		self.assertIn("lone", text)
-		self.assertIn("break", text)
-		self.assertNotIn("lonebreak", text)
-		self.assertIn("linked", text)
-		self.assertEqual(state["mode"], "output")
+		session.status = "exited"
 		self.assertIsNone(self.views.handle(state, "esc"))
 		self.assertEqual(state["mode"], "browse")
-		self.assertEqual(state["pane"], "left")
+		self.assertIsNone(state["stream"])
 
-	def test_output_pane_scrolls_with_arrows_pages_and_home_end(self):
-		# The regression for #111: the output pane keeps every captured line,
-		# opens on the tail, and six keys move a clamped viewport over them.
+	def test_stream_pane_scrolls_history_with_arrows_pages_and_home_end(self):
+		# #111 keys now drive the streaming pane's retained history after exit.
 		tui.config.set("tui", "inline_terminal", "1")
 		state = self.state()
 		state["items"].insert(0, {
@@ -857,34 +903,41 @@ class LauncherViewTest(unittest.TestCase):
 			"path": "", "doc": "", "usage": [], "args": [],
 			"terminal": "inline"})
 		state["focus"] = 0
-		raw = "\n".join("row-{}".format(index) for index in range(100))
-		with mock.patch.object(self.views.dispatch, "capture",
-							   return_value=(0, raw)):
-			self.assertTrue(self.views._embedded_run(
+		session = FakeStreamSession()
+		session.chunks.append("\r\n".join(
+			"row-{}".format(index) for index in range(100)).encode())
+		with mock.patch.object(tui_stream.stream, "Session",
+							   return_value=session), \
+				mock.patch.object(tui_stream.dispatch, "command",
+								  return_value=["child"]):
+			self.assertTrue(self.views._stream_run(
 				state, ("run", "script", "bare", [])))
-		screen = self.Screen()
-		self.views.draw(screen, state, self.cap())
-		output = state["output"]
-		page = output["page"]
-		tail = output["scroll"]
-		self.assertEqual(tail, 100 - page)
-		self.assertIn("row-99", tui.strip_ansi(screen.getvalue()))
+		self.views.draw(self.Screen(), state, self.cap())
+		session.status = "exited"
+		self.views.draw(self.Screen(), state, self.cap())
+		info = state["stream"]
+		page = info["page"]
+		tail = session.screen.total - page
+		self.assertIsNone(info["scroll"])
+		canvas = state["canvas"]
+		self.assertIn("row-99", "\n".join(
+			canvas.region(0, 0, canvas.width, canvas.height)))
 		self.views.handle(state, "up")
-		self.assertEqual(state["output"]["scroll"], tail - 1)
+		self.assertEqual(state["stream"]["scroll"], tail - 1)
 		self.views.handle(state, "pageup")
-		self.assertEqual(state["output"]["scroll"], tail - 1 - page)
+		self.assertEqual(state["stream"]["scroll"], tail - 1 - page)
 		self.views.handle(state, "home")
-		self.assertEqual(state["output"]["scroll"], 0)
-		screen = self.Screen()
-		self.views.draw(screen, state, self.cap())
-		text = tui.strip_ansi(screen.getvalue())
+		self.assertEqual(state["stream"]["scroll"], 0)
+		self.views.draw(self.Screen(), state, self.cap())
+		canvas = state["canvas"]
+		text = "\n".join(canvas.region(0, 0, canvas.width, canvas.height))
 		self.assertIn("row-0 ", text + " ")
 		self.assertNotIn("row-99", text)
 		self.views.handle(state, "end")
-		self.assertEqual(state["output"]["scroll"], tail)
+		self.assertIsNone(state["stream"]["scroll"])
 		self.views.handle(state, "down")
-		self.assertEqual(state["output"]["scroll"], tail)
-		self.assertEqual(state["mode"], "output")
+		self.assertIsNone(state["stream"]["scroll"])
+		self.assertEqual(state["mode"], "stream")
 
 	def test_end_key_clamps_help_scroll_so_up_moves(self):
 		cap = tui.Capabilities(level="16", unicode=True, width=80,

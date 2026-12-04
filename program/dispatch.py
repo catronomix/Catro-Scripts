@@ -24,7 +24,7 @@ def _child_env():
 	return env
 
 
-def _command(name, args):
+def command(name, args=None):
 	"""The child argv for a command id, or None when it is unknown."""
 	args = [] if args is None else list(args)
 	if name == ".":
@@ -38,21 +38,10 @@ def _command(name, args):
 
 def run(name, args=None):
 	"""Run `scripts/<name>` with `args`, returning its exit code."""
-	command = _command(name, args)
-	if command is None:
+	argv = command(name, args)
+	if argv is None:
 		print('Error: Script "{}" not found in {}'.format(name, scan.SCRIPTS_DIR),
 			  file=sys.stderr)
 		return 1
-	return subprocess.call(command, env=_child_env())
-
-
-def capture(name, args=None):
-	"""Run a command with stdout and stderr merged, returning `(code, text)`."""
-	command = _command(name, args)
-	if command is None:
-		return 1, 'Error: Script "{}" not found in {}\n'.format(
-			name, scan.SCRIPTS_DIR)
-	done = subprocess.run(command, env=_child_env(),
-						  stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-	return done.returncode, done.stdout.decode("utf-8", "replace")
+	return subprocess.call(argv, env=_child_env())
 
