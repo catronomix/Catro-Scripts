@@ -18,7 +18,8 @@ Keys:
 	LEFT		back out of the right pane (never quits)
 	H		toggle the help page for the focused item
 	E		edit the backing file in micro/nano/vim (or [tui] editor)
-	ESC		back out of a pane, or leave the launcher (forwarded to a child)
+	ESC		back out of a pane (the options pane saves on close), or
+			leave the launcher (forwarded to a child)
 	Q		leave the launcher (except while a text field is editing)
 	TAB		switch panes
 	UP/DOWN/PgUp/PgDn/HOME/END  scroll the embedded pane after a child exits

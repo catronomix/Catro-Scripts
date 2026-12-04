@@ -291,6 +291,40 @@ class ScrollbackMountTests(unittest.TestCase):
 		self.assertEqual(config.get("tui", "scrollback"), "5000")
 		self.assertIs(state["saved"], True)
 
+	def test_close_and_revert_only_no_ghost_buttons_and_close_saves(self):
+		state = {"options": None, "saved": None, "pane": "right",
+				 "mode": "options", "right_width": 60, "cap": _cap()}
+		options = tui_options._options_rows(state, 60, _cap())
+		state["options"] = options
+		body = tui_options._options_rows_body(state, 60, _cap())
+		scrollback = options["rows"][3]
+		# The scrollback row carries exactly one widget (its field): no second
+		# Save/Revert pair can render or swallow a click.
+		row = body[3]
+		self.assertEqual(len(row["widgets"]), 1)
+		self.assertIs(row["widgets"][0][0], scrollback["control"].field)
+		actions = options["rows"][-1]
+		self.assertEqual([label for label, _ in actions["buttons"]],
+						 ["close", "revert"])
+		# LEFT on Theme cycles backwards and stays in the pane.
+		theme = options["rows"][0]["widget"]
+		before = theme.selected()
+		tui_options._options_key(state, "left")
+		self.assertNotEqual(theme.selected(), before)
+		self.assertEqual(state["pane"], "right")
+		# LEFT on the scrollback field leaves the pane (never edits).
+		options["focus"] = 3
+		tui_options._options_key(state, "left")
+		self.assertEqual(state["pane"], "left")
+		# ESC is a close: it persists and leaves the pane.
+		state["pane"] = "right"
+		options = tui_options._options_rows(state, 60, _cap())
+		state["options"] = options
+		options["rows"][4]["widget"].value = True
+		tui_options._options_key(state, "esc")
+		self.assertEqual(config.get("tui", "print_history"), "1")
+		self.assertEqual(state["pane"], "left")
+
 
 if __name__ == "__main__":
 	unittest.main()

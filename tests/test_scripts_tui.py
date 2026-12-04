@@ -813,11 +813,14 @@ class LauncherViewTest(unittest.TestCase):
 						 "controls must each own a row")
 		self.assertIn("<script filename>", lines[hits[5]])
 		buttons = [index for index, line in enumerate(lines)
-				   if "Save" in line and "Revert" in line and "Cancel" in line]
-		self.assertEqual(len(buttons), 1, "Save/Revert/Cancel must share a row")
+				   if "Close" in line and "Revert" in line
+				   and "[info]" not in line]
+		self.assertEqual(len(buttons), 1, "Close/Revert must share a row")
 		self.assertNotIn(buttons[0], hits)
+		self.assertNotIn("Cancel", [line for line in lines
+								   if "Close" in line or "Revert" in line])
 
-	def test_options_save_persists_and_revert_reloads_from_disk(self):
+	def test_options_close_saves_and_revert_reloads_from_disk(self):
 		state = self.state()
 		state["focus"] = [item["kind"] for item in state["items"]].index(
 			"options")
@@ -827,12 +830,16 @@ class LauncherViewTest(unittest.TestCase):
 		rows[1]["widget"].toggle()          # inline terminal
 		rows[5]["widget"].value = "nano -w"  # editor command
 		rows[6]["limit"].value = "42"        # max entries
-		state["options"]["focus"] = 7        # the buttons row: Save is selected
+		state["options"]["focus"] = 7        # the buttons row: Close selected
 		self.views.handle(state, "enter")
 		self.assertIs(state["saved"], True)
+		self.assertEqual(state["pane"], "left")
 		self.assertEqual(tui.config.get("tui", "inline_terminal"), "1")
 		self.assertEqual(tui.config.get("tui", "editor"), "nano -w")
 		self.assertEqual(tui.config.get("tui", "history_limit"), "42")
+		self.views.handle(state, "enter")    # reopen the options pane
+		self.views.draw(self.Screen(), state, self.cap())
+		state["options"]["rows"][5]["widget"].value = "draft"
 		state["options"]["focus"] = 7
 		self.views.handle(state, "right")    # Revert
 		self.views.handle(state, "enter")
@@ -843,7 +850,7 @@ class LauncherViewTest(unittest.TestCase):
 						 "Revert must reload the saved editor command")
 		self.assertEqual(reloaded[6]["limit"].value, "42")
 
-	def test_options_revert_button_reloads_and_cancel_discards(self):
+	def test_options_revert_button_reloads_and_close_saves(self):
 		state = self.state()
 		state["focus"] = [item["kind"] for item in state["items"]].index(
 			"options")
@@ -855,13 +862,15 @@ class LauncherViewTest(unittest.TestCase):
 		self.views.handle(state, "enter")
 		self.views.draw(self.Screen(), state, self.cap())
 		self.assertEqual(state["options"]["rows"][5]["widget"].value, "")
+		self.views.handle(state, "right")   # select Revert
+		self.views.handle(state, "enter")   # restore last-saved again
+		self.views.draw(self.Screen(), state, self.cap())
 		state["options"]["rows"][5]["widget"].value = "vim"
-		state["options"]["focus"] = 7
-		self.views.handle(state, "right")   # Revert
-		self.views.handle(state, "right")   # Cancel
-		self.views.handle(state, "enter")
+		state["options"]["focus"] = 7       # Close
+		self.views.handle(state, "enter")   # Close saves
 		self.assertEqual(state["pane"], "left")
 		self.assertIsNone(state["options"])
+		self.assertEqual(tui.config.get("tui", "editor"), "vim")
 
 	def test_embedded_terminal_option_streams_the_child_in_the_pane(self):
 		# #112 stage C: an embedded run is streamed, never captured into text.
