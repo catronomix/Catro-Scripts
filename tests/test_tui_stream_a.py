@@ -139,6 +139,16 @@ class VTScreenTests(unittest.TestCase):
 			"    ab",
 		])
 
+	def test_a_dirty_row_blit_repaints_only_that_row(self):
+		screen = vtscreen.VTScreen(6, 2)
+		screen.feed(b"aaaaaa\r\nbbbbbb")
+		target = canvas(6, 2)
+		screen.blit(target)
+		screen.feed(b"\r\x1b[2Kcccccc")
+		screen.blit(target, only=set(screen.screen.dirty))
+		self.assertEqual(target.region(0, 0, 6, 2), ["aaaaaa", "cccccc"])
+		self.assertEqual(screen.total, len(screen.lines()))
+
 	def test_truecolor_and_reverse_map_to_the_canvas_sgr(self):
 		screen = vtscreen.VTScreen(12, 2)
 		screen.feed(b"\x1b[38;5;196mX\x1b[0m \x1b[7mR\x1b[0m")

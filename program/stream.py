@@ -125,6 +125,15 @@ class Session:
 	def alive(self):
 		return self.status == RUNNING
 
+	@property
+	def pending(self):
+		"""True when the pump queued output the draw thread has not fed yet.
+
+		The launcher loop uses it to skip an idle repaint and to paint as soon
+		as the child writes, instead of on a fixed tick (#143).
+		"""
+		return not self._queue.empty()
+
 	def poll(self):
 		"""Next queued chunk, or None when the child has not written more."""
 		try:

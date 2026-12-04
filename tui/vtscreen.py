@@ -24,6 +24,12 @@ line viewport into it, so the launcher pane can tail-follow and scroll back.
 child that asked for it. `blit(..., level=...)` degrades a child's truecolor
 cells to the nearest 256/16 code on a terminal that cannot show them.
 
+Paint cost is bounded by what the child wrote (#143): `blit(..., only=...)`
+takes the grid rows to repaint, so the pane can hand over pyte's dirty-row set
+instead of re-emitting every cell, and an SGR string is built once per distinct
+cell style instead of once per cell. `total` reads the history length directly,
+never a full copy.
+
 Usage:
 	vt = VTScreen(80, 24)
 	vt.feed(term.pump())
@@ -92,7 +98,8 @@ class VTScreen:
 	@property
 	def total(self):
 		"""Retained lines: the scrollback history followed by the visible grid."""
-		return len(self.lines())
+		screen = self.screen
+		return len(screen.history.top) + screen.lines
 
 	def lines(self):
 		"""Every retained line, oldest first, then the visible grid rows."""
@@ -109,29 +116,40 @@ class VTScreen:
 		return cursor.x, cursor.y
 
 	def blit(self, canvas, x=0, y=0, width=None, height=None, offset=None,
-			 level="true"):
+			 level="true", only=None):
 		"""Paint a grid or history viewport into a Canvas region.
 
 		`offset` is the first retained line to show (None follows the tail of
 		the visible grid); both sides are clipped to the target region. `level`
 		is the host colour level: a child's truecolor cell degrades to the
-		nearest 256/16 code when the terminal cannot show it.
+		nearest 256/16 code when the terminal cannot show it. `only` limits the
+		paint to those visible-grid rows (pyte's dirty rows), so an unchanged
+		row costs nothing.
 		"""
 		screen = self.screen
 		width = screen.columns if width is None else width
 		height = screen.lines if height is None else height
 		height = min(height, max(0, canvas.height - y))
 		width = min(width, max(0, canvas.width - x))
+		history = screen.history.top
+		history_len = len(history)
 		if offset is None:
-			rows = [screen.buffer[row] for row in range(min(height, screen.lines))]
+			indexes = range(min(height, screen.lines))
 		else:
-			lines = self.lines()
-			start = max(0, min(int(offset), max(0, len(lines) - height)))
-			rows = lines[start:start + height]
-		for row, line in enumerate(rows):
+			total = history_len + screen.lines
+			start = max(0, min(int(offset), max(0, total - height)))
+			indexes = range(start, min(start + height, total))
+		for position, index in enumerate(indexes):
+			row = index if offset is None else index - history_len
+			if row < 0:
+				line = history[index]
+			else:
+				if only is not None and row not in only:
+					continue
+				line = screen.buffer[row]
 			for column in range(width):
 				cell = line[column]
-				canvas.draw_char(x + column, y + row, cell.data,
+				canvas.draw_char(x + column, y + position, cell.data,
 								 _sgr(cell, level))
 
 
@@ -172,13 +190,30 @@ class _Screen(pyte.HistoryScreen):
 		self.dirty.update(range(self.lines))
 
 
+_SGR_CACHE_MAX = 4096
+_SGR_CACHE = {}
+_SGR_MISSING = object()
+
+
 def _sgr(cell, level="true"):
 	"""The raw ANSI string for one pyte cell, or None for the default look.
 
 	`level` is the host colour level ("true", "256", "16" or "none"); a
 	truecolor string resolution degrades to the nearest code at the lower
 	levels instead of being emitted into a terminal that cannot parse it.
+	Results are cached by cell style, so a frame builds each distinct SGR
+	string once instead of once per cell (#143).
 	"""
+	key = (cell[1:], level)
+	value = _SGR_CACHE.get(key, _SGR_MISSING)
+	if value is _SGR_MISSING:
+		value = _sgr_style(cell, level)
+		if len(_SGR_CACHE) < _SGR_CACHE_MAX:
+			_SGR_CACHE[key] = value
+	return value
+
+
+def _sgr_style(cell, level):
 	if level == "none":
 		return None
 	parts = []
