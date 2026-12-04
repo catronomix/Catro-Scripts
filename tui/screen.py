@@ -18,7 +18,9 @@ patching `tui.canvas.terminal_size` covers both. This module still re-exports
 the name for older importers.
 """
 
+import signal
 import sys
+from contextlib import contextmanager
 
 from . import canvas, caps, palette
 from .canvas import Canvas, SGR_RESET, TerminalRenderer, terminal_size  # noqa: F401
@@ -70,6 +72,15 @@ class Screen:
 	def exit(self):
 		"""Cursor shown, SGR reset, alt screen off; safe to call twice."""
 		if not self.entered:
+			return self
+		self.stream.write(CURSOR_SHOW + SGR_RESET + ALT_SCREEN_OFF)
+		self.stream.flush()
+		self.entered = False
+		return self
+
+	def restore(self):
+		"""Write the exit sequence even if `exit()` was skipped or interrupted."""
+		if not _isatty(self.stream):
 			return self
 		self.stream.write(CURSOR_SHOW + SGR_RESET + ALT_SCREEN_OFF)
 		self.stream.flush()
@@ -136,4 +147,40 @@ class Screen:
 			return False
 		self._size = (width, height)
 		return True
+
+
+# Ctrl-C already raises; Ctrl-Break (SIGBREAK) and SIGTERM, SIGHUP terminate the
+# process outright and skip every `finally`, leaving mouse reporting, the
+# alternate screen, the hidden cursor and an SGR background on the terminal.
+_SIGNALS = ("SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK")
+
+
+def _abort(signum, frame):
+	raise KeyboardInterrupt("terminal signal " + str(signum))
+
+
+@contextmanager
+def crash_guard():
+	"""Turn a kill signal into KeyboardInterrupt so `finally` blocks run.
+
+	Restores every previous handler on the way out, whatever the body did.
+	"""
+	saved = {}
+	for name in _SIGNALS:
+		signum = getattr(signal, name, None)
+		if signum is None:
+			continue
+		try:
+			saved[signum] = signal.signal(signum, _abort)
+		except (ValueError, OSError):
+			# Not the main thread, or this console refuses the signal.
+			continue
+	try:
+		yield
+	finally:
+		for signum, previous in saved.items():
+			try:
+				signal.signal(signum, previous)
+			except (ValueError, OSError):
+				pass
 

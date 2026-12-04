@@ -284,47 +284,57 @@ def fullscreen(records, actions, cap=None):
 		"stream": None,
 	}
 	result = None
-	with tui.Screen() as screen, tui.keys.raw_mode(), \
-			tui.mouse.reporting(screen.stream):
-		while True:
-			_resize(state, screen)
-			draw(screen, state, cap)
-			session = (state.get("stream") or {}).get("session")
-			if state.get("mode") == "stream" and session is not None:
-				# Char-forward: a live pane reads one key at a time and never
-				# coalesces or replays a burst into the child. The timeout keeps
-				# the frame loop painting while the child writes (or while the
-				# review pane waits for the child's exit to be noticed).
-				key = tui.keys.read_key(timeout=_FRAME_PAUSE)
-				batch = [] if key is None else [key]
-			elif _typing(state):
-				# An active text field repaints on its blink tick; the key, when
-				# one arrives, is consumed normally.
-				key = tui.keys.read_key(timeout=_BLINK_TICK)
-				batch = [] if key is None else [key]
-			else:
-				# One frame consumes the whole backlog: a held arrow repeats into
-				# the buffer, and coalesce() keeps the latest step per axis so the
-				# cursor stops where the user let go instead of replaying it.
-				batch = tui.keys.drain(lambda: tui.keys.read_key(timeout=0),
-									   first=tui.keys.read_key())
-			for key in batch:
-				result = handle(state, key)
-				if result == "quit":
-					_print_history(cap)
-					return None
-				if isinstance(result, tuple):
-					if result[0] == "shell-run":
+	with tui.screen.crash_guard(), tui.Screen() as screen, \
+			tui.keys.raw_mode(), tui.mouse.reporting(screen.stream):
+		try:
+			while True:
+				_resize(state, screen)
+				draw(screen, state, cap)
+				session = (state.get("stream") or {}).get("session")
+				if state.get("mode") == "stream" and session is not None:
+					# Char-forward: a live pane reads one key at a time and never
+					# coalesces or replays a burst into the child. The timeout
+					# keeps the frame loop painting while the child writes (or
+					# while the review pane waits for the child's exit).
+					key = tui.keys.read_key(timeout=_FRAME_PAUSE)
+					batch = [] if key is None else [key]
+				elif _typing(state):
+					# An active text field repaints on its blink tick; the key,
+					# when one arrives, is consumed normally.
+					key = tui.keys.read_key(timeout=_BLINK_TICK)
+					batch = [] if key is None else [key]
+				else:
+					# One frame consumes the whole backlog: a held arrow repeats
+					# into the buffer, and coalesce() keeps the latest step per
+					# axis so the cursor stops where the user let go.
+					batch = tui.keys.drain(
+						lambda: tui.keys.read_key(timeout=0),
+						first=tui.keys.read_key())
+				for key in batch:
+					result = handle(state, key)
+					if result == "quit":
+						_print_history(cap)
+						return None
+					if isinstance(result, tuple):
+						if result[0] == "shell-run":
+							break
+						if _stream_run(state, result):
+							result = None
+							cap = tui.detect()
+							continue
 						break
-					if _stream_run(state, result):
-						result = None
-						cap = tui.detect()
-						continue
+					cap = tui.detect()
+				if isinstance(result, tuple):
 					break
-				cap = tui.detect()
-			if isinstance(result, tuple):
-				break
-	if result[0] == "run" and not remember(result[1], result[2]):
+		except KeyboardInterrupt:
+			# Ctrl-Break/SIGTERM (tui.screen.crash_guard) leaves quietly
+			# instead of dying with the terminal modes still on (#142).
+			result = None
+		finally:
+			# Even when an exit below the `with` fails, put the terminal back.
+			screen.restore()
+	if isinstance(result, tuple) and result[0] == "run" \
+			and not remember(result[1], result[2]):
 		sys.stderr.write(tui.status(
 			"warn", "Could not save history to " + str(config.path())) + "\n")
 	_print_history(cap)
