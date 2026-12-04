@@ -843,6 +843,45 @@ class LauncherViewTest(unittest.TestCase):
 		self.assertEqual(state["mode"], "browse")
 		self.assertEqual(state["pane"], "left")
 
+	def test_output_pane_scrolls_with_arrows_pages_and_home_end(self):
+		# The regression for #111: the output pane keeps every captured line,
+		# opens on the tail, and six keys move a clamped viewport over them.
+		tui.config.set("tui", "inline_terminal", "1")
+		state = self.state()
+		state["items"].insert(0, {
+			"kind": "script", "id": "bare", "label": "BARE", "description": "",
+			"path": "", "doc": "", "usage": [], "args": [],
+			"terminal": "inline"})
+		state["focus"] = 0
+		raw = "\n".join("row-{}".format(index) for index in range(100))
+		with mock.patch.object(self.views.dispatch, "capture",
+							   return_value=(0, raw)):
+			self.assertTrue(self.views._embedded_run(
+				state, ("run", "script", "bare", [])))
+		screen = self.Screen()
+		self.views.draw(screen, state, self.cap())
+		output = state["output"]
+		page = output["page"]
+		tail = output["scroll"]
+		self.assertEqual(tail, 100 - page)
+		self.assertIn("row-99", tui.strip_ansi(screen.getvalue()))
+		self.views.handle(state, "up")
+		self.assertEqual(state["output"]["scroll"], tail - 1)
+		self.views.handle(state, "pageup")
+		self.assertEqual(state["output"]["scroll"], tail - 1 - page)
+		self.views.handle(state, "home")
+		self.assertEqual(state["output"]["scroll"], 0)
+		screen = self.Screen()
+		self.views.draw(screen, state, self.cap())
+		text = tui.strip_ansi(screen.getvalue())
+		self.assertIn("row-0 ", text + " ")
+		self.assertNotIn("row-99", text)
+		self.views.handle(state, "end")
+		self.assertEqual(state["output"]["scroll"], tail)
+		self.views.handle(state, "down")
+		self.assertEqual(state["output"]["scroll"], tail)
+		self.assertEqual(state["mode"], "output")
+
 	def test_end_key_clamps_help_scroll_so_up_moves(self):
 		cap = tui.Capabilities(level="16", unicode=True, width=80,
 							   isatty=True, plain=False, reason="test")
