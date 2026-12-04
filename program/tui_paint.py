@@ -1,0 +1,269 @@
+# Launcher frame painting
+"""
+			LAUNCHER PAINT
+			==============
+The canvas frame: background, masthead, the three framed left sections with
+their scroll windows, the right pane for every mode, the footer and the
+cell-by-cell blit that honours styled runs.
+"""
+
+import re
+
+import tui
+
+from program.tui_args import _args_rows_body
+from program.tui_browse import _browse_rows, _history_rows, _help_rows, _row
+from program.tui_options import _options_rows_body
+from program.tui_output import _output_rows
+from program.tui_state import _ensure
+
+LEFT_MAX = 28
+LEFT_MIN = 20
+MIN_WIDTH = 52
+MIN_HEIGHT = 14
+FOOTER = ("UP/DOWN move   ENTER open   H help   E edit   TAB pane   "
+		  "mouse ready   ESC/Q quit")
+
+_ANSI = re.compile("(\x1b\\[[0-9;]*m)")
+
+
+def _entries(items):
+	"""Left-column sections: (title, [(kind, value)]) in display order."""
+	scripts = [index for index, item in enumerate(items)
+			   if item["kind"] == "script"]
+	actions = [index for index, item in enumerate(items)
+			   if item["kind"] == "action"]
+	specials = [index for index, item in enumerate(items)
+				if item["kind"] in ("history", "options", "exit")]
+	groups = [("SCRIPTS", [("item", index) for index in scripts])]
+	groups.append(("ACTIONS",
+				   [("item", index) for index in actions]
+				   or [("empty", "(no actions saved)")]))
+	groups.append(("NAVIGATE", [("item", index) for index in specials]))
+	return groups
+
+
+def _section_rows(state, entries, width, cap):
+	"""One section's label rows and the item index each row belongs to."""
+	items = state["items"]
+	focus = state["focus"]
+	body, owners = [], []
+	for kind, value in entries:
+		if kind == "empty":
+			body.append(tui.style("   " + value, fg="fg-muted",
+								  bg="bg-inside", cap=cap))
+			owners.append(None)
+			continue
+		body.append(_row(items[value]["label"], max(1, width - 6),
+						 focused=value == focus, cap=cap))
+		owners.append(value)
+	return body, owners
+
+
+def _left_sections(state, width, cap):
+	"""The left column's three framed sections, top to bottom."""
+	pane_active = state.get("pane", "left") == "left"
+	sections = []
+	for title, entries in _entries(state["items"]):
+		body, owners = _section_rows(state, entries, width, cap)
+		current = any(owner is not None and owner == state["focus"]
+					  for owner in owners)
+		sections.append({"title": title, "body": body, "owners": owners,
+						 "current": current,
+						 "focused": pane_active and current})
+	return sections
+
+
+def _section_heights(sections, height):
+	"""Frame heights for the three sections, always summing to `height`.
+
+	NAVIGATE takes its whole frame at the bottom; SCRIPTS and ACTIONS share
+	the rest and scroll inside their own frames when a list outgrows its box.
+	Any spare rows grow the ACTIONS frame so NAVIGATE stays glued to the
+	bottom of the column. On a very short column the focused list keeps the
+	one interior row that still fits.
+	"""
+	needed = [len(section["body"]) + 2 for section in sections]
+	navigate = min(needed[2], max(2, height))
+	room = max(0, height - navigate)
+	# Each list gets half the room at most, so a short list never starves the
+	# other when both overflow; a list that needs less keeps only what it needs.
+	half = room // 2
+	scripts = min(needed[0], max(3, room - min(needed[1], half)))
+	actions = min(needed[1], max(3, room - scripts))
+	overflow = scripts + actions - room
+	if overflow > 0:
+		actions = max(0, actions - overflow)
+		scripts = max(0, room - actions)
+	if room < 6 and room >= 4 and sections[1]["current"]:
+		scripts = 2
+		actions = room - scripts
+	actions += room - scripts - actions
+	return [scripts, actions, navigate]
+
+
+def _paint_left(canvas, state, width, top, height, cap):
+	"""Paint the three sections, each scrolling its own list into view."""
+	sections = _left_sections(state, width, cap)
+	heights = _section_heights(sections, height)
+	positions, bottom = [], top + height
+	for frame in reversed(range(len(sections))):
+		bottom -= heights[frame]
+		positions.insert(0, bottom)
+	scrolls = state.setdefault("scroll", {})
+	state["left_hits"] = {}
+	for section, frame_height, y in zip(sections, heights, positions):
+		interior = max(0, frame_height - 2)
+		offset = scrolls.get(section["title"], 0)
+		focused = [row for row, owner in enumerate(section["owners"])
+				   if owner is not None and owner == state["focus"]]
+		if focused:
+			if focused[0] < offset:
+				offset = focused[0]
+			elif focused[0] >= offset + interior:
+				offset = focused[0] - interior + 1
+		offset = max(0, min(offset, max(0, len(section["body"]) - interior)))
+		scrolls[section["title"]] = offset
+		window = section["body"][offset:offset + interior]
+		window += [""] * (interior - len(window))
+		lines = tui.panel(section["title"], window, width=width, cap=cap,
+						  active=section["focused"]).splitlines()
+		if interior == 0:
+			# A frame with no interior rows is just its two rules.
+			lines = [lines[0], lines[-1]]
+		for row, line in enumerate(lines[:frame_height]):
+			_blit(canvas, 0, y + row, line, width)
+		for row, owner in enumerate(section["owners"][offset:offset + interior]):
+			if owner is not None:
+				state["left_hits"][y + 1 + row] = owner
+
+
+def _blit(canvas, x, y, text, limit=None):
+	"""Paint one styled string cell by cell, honouring its SGR runs."""
+	column, style = int(x), ""
+	stop = canvas.width if limit is None else min(canvas.width, x + limit)
+	for token in _ANSI.split(str(text)):
+		if not token:
+			continue
+		if _ANSI.fullmatch(token):
+			style = None if token == tui.palette.RESET else token
+			continue
+		for char in token:
+			if column >= stop:
+				return
+			canvas.draw_char(column, y, char, style)
+			column += 1
+
+
+def _paint_panel(canvas, x, y, width, height, title, rows, state, cap,
+				 *, active=False):
+	"""Paint a titled panel plus any widgets its rows carry."""
+	body = [row.get("line", "") for row in rows]
+	lines = tui.panel(title, body, width=width, cap=cap,
+					  active=active).splitlines()
+	for offset, line in enumerate(lines):
+		if offset >= height:
+			break
+		_blit(canvas, x, y + offset, line, width)
+	widgets = []
+	for offset, row in enumerate(rows):
+		if offset + 1 >= height - 1:
+			break
+		for entry in row.get("widgets", []):
+			widget, indent = entry[0], entry[1]
+			focus = entry[2] if len(entry) > 2 else row.get("focused", False)
+			widget.x = x + 2 + indent
+			widget.y = y + 1 + offset
+			widget.draw(canvas, focused=focus)
+			widgets.append((widget, row))
+	return widgets
+
+
+def _background(canvas, cap):
+	"""One paired fg/bg ground for the whole page (issue #68)."""
+	canvas.fill(tui.palette.prefix(fg="fg", bg="bg", cap=cap) or None)
+
+
+def draw(screen, state, cap):
+	"""Paint one frame on `screen`; the grid is sized from the real terminal."""
+	width = max(1, screen.size()[0])
+	height = max(1, screen.size()[1])
+	if width < MIN_WIDTH or height < MIN_HEIGHT:
+		screen.write(tui.status(
+			"warn", "Terminal too small; resize to at least {}x{} or press "
+			"ESC.".format(MIN_WIDTH, MIN_HEIGHT), cap=cap) + "\n")
+		screen.flush()
+		return
+	_ensure(state)
+	canvas = tui.Canvas(width, height, stream=screen)
+	_background(canvas, cap)
+
+	header = tui.header(
+		"CATRO SCRIPTS",
+		"{} scripts, {} actions   focus: {}".format(
+			sum(1 for item in state["items"] if item["kind"] == "script"),
+			sum(1 for item in state["items"] if item["kind"] == "action"),
+			state.get("pane", "left")), width=width, cap=cap).splitlines()
+	for offset, line in enumerate(header):
+		_blit(canvas, 0, offset, line, width)
+	body_y = len(header)
+	body_height = max(3, height - body_y - 1)
+
+	left_width = min(LEFT_MAX, max(LEFT_MIN, width // 3))
+	right_width = max(10, width - left_width - 1)
+	state["left_width"] = left_width
+	state["right_width"] = right_width
+	state["cap"] = cap
+
+	_paint_left(canvas, state, left_width, body_y, body_height, cap)
+	_paint_right(canvas, state, left_width + 1, body_y, right_width,
+				 body_height, cap)
+	footer = tui.fill(FOOTER, width, bg="header-bg", fg="header-fg", cap=cap)
+	_blit(canvas, 0, height - 1, footer, width)
+	canvas.render()
+
+
+def _paint_right(canvas, state, x, y, width, height, cap):
+	"""The right pane: detail, history, help, options or the args screen."""
+	state["right_hits"] = {}
+	state["right_widgets"] = []
+	item = state["items"][state["focus"]]
+	active = state.get("pane", "left") == "right"
+	if state.get("mode") == "output" and state.get("output"):
+		rows = _output_rows(state, width, height, cap)
+		_paint_panel(canvas, x, y, width, height,
+					 "OUTPUT: " + state["output"]["id"], rows, state, cap,
+					 active=active)
+		return
+	if state.get("help"):
+		title = "HELP: " + item["label"]
+		rows = [{"line": line} for line in _help_rows(item, state, width, cap)]
+		_paint_panel(canvas, x, y, width, height, title, rows, state, cap,
+					 active=active)
+		return
+	mode = state.get("mode", "browse")
+	if mode == "options":
+		rows = _options_rows_body(state, width, cap)
+		widgets = _paint_panel(canvas, x, y, width, height, "OPTIONS", rows,
+							   state, cap, active=active)
+		state["right_widgets"] = widgets
+		return
+	if mode == "history":
+		rows = _history_rows(state, width, cap)
+		panel = tui.panel("HISTORY", rows, width=width, cap=cap,
+						  active=active).splitlines()
+		for offset, line in enumerate(panel[:height]):
+			_blit(canvas, x, y + offset, line, width)
+		for index, offset in enumerate(range(1, min(len(rows), height - 1) + 1)):
+			state["right_hits"][y + offset] = index
+		return
+	if mode == "args" and item["kind"] in ("script", "action"):
+		rows = _args_rows_body(state, width, cap)
+		widgets = _paint_panel(canvas, x, y, width, height,
+							   "ARGS: " + item["label"], rows, state, cap,
+							   active=active)
+		state["right_widgets"] = widgets
+		return
+	rows = [{"line": line} for line in _browse_rows(item, width, cap)]
+	_paint_panel(canvas, x, y, width, height, item["label"], rows, state, cap,
+				 active=active)
