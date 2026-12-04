@@ -53,7 +53,7 @@ if str(Path(__file__).resolve().parent) not in sys.path:
 import tui  # noqa: E402  (import after sys.path setup)
 from program import tui_stream  # noqa: E402  (the streaming pane under test)
 from scripts.keygen import __main__ as keygen  # noqa: E402  (picker marker)
-from support import clean_env, module_isolation  # noqa: E402  (test helper, not production)
+from support import clean_env, module_isolation, replay  # noqa: E402  (test helper, not production)
 
 setUpModule, tearDownModule = module_isolation()
 
@@ -543,6 +543,26 @@ class LauncherViewTest(unittest.TestCase):
 				self.assertIn("NAVIGATE", out, (focus, height))
 				self.assertIn("ACTIONS", out, (focus, height))
 				self.assertIn("SCRIPTS", out, (focus, height))
+
+	def test_masthead_has_no_divider_and_panels_take_the_row(self):
+		"""#135: the panels start under the title band and keep the footer."""
+		state = self.state()
+		label = state["items"][0]["label"]
+		for height in (24, 20, 14):
+			screen = self.Screen(80, height)
+			self.views.draw(screen, state, self.cap())
+			rows = {}
+			for (x, y), (char, _style) in replay(screen.getvalue()).items():
+				rows.setdefault(y, {})[x] = char
+
+			def line(y):
+				return "".join(rows[y].get(x, " ") for x in range(80))
+
+			below_masthead = line(1)
+			self.assertIn("SCRIPTS", below_masthead, height)
+			self.assertIn(label, below_masthead, height)
+			self.assertIn("ARROWS", line(height - 1), height)
+			self.assertEqual(state["right_height"], height - 2, height)
 
 	def test_movement_wraps_and_enter_opens_then_runs(self):
 		state = self.state()
