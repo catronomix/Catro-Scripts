@@ -38,6 +38,7 @@ import ast
 import os
 import re
 import shutil
+import signal
 import sys
 import tempfile
 import unittest
@@ -1082,6 +1083,28 @@ class LauncherViewTest(unittest.TestCase):
 			self.views.handle(
 				state, self._click(2, self._row_y(state, action))),
 			("run", "action", "clear", []))
+
+	def test_a_kill_signal_leaves_a_clean_terminal(self):
+		"""#142: Ctrl-Break/SIGTERM unwinds like Ctrl-C and restores the tty."""
+		class TTY(io.StringIO):
+			def isatty(self):
+				return True
+
+			def fileno(self):
+				return 1
+
+		stream = TTY()
+
+		def kill(*args, **kwargs):
+			signal.raise_signal(getattr(signal, "SIGBREAK", signal.SIGTERM))
+
+		with mock.patch.object(sys, "stdout", stream), \
+				mock.patch.object(tui.keys, "read_key", kill):
+			self.assertIsNone(self.views.fullscreen([], {}, self.cap()))
+		out = stream.getvalue()
+		for code in (tui.screen.ALT_SCREEN_OFF, tui.screen.CURSOR_SHOW,
+					 tui.screen.SGR_RESET, tui.mouse.DISABLE):
+			self.assertIn(code, out)
 
 
 class LauncherReloadTest(unittest.TestCase):
