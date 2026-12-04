@@ -203,18 +203,25 @@ def _args_key(state, key):
 	rows = panel["rows"]
 	panel["error"] = None
 	if panel.get("editing"):
-		entry = rows[panel["focus"]]
-		if key in ("up", "down"):
-			# Up/Down leave the field and move the row selection.
-			entry["field"].commit()
+		if not 0 <= panel["focus"] < len(rows):
+			# The focus can sit on the Run button (one past the last row) while
+			# a field still edits: a right-pane click on the Run row does it.
+			# Leave editing and fall through to the normal ENTER instead of
+			# indexing off the end (#141).
 			panel["editing"] = False
-			step = 1 if key == "down" else -1
-			panel["focus"] = (panel["focus"] + step) % (len(rows) + 1)
+		else:
+			entry = rows[panel["focus"]]
+			if key in ("up", "down"):
+				# Up/Down leave the field and move the row selection.
+				entry["field"].commit()
+				panel["editing"] = False
+				step = 1 if key == "down" else -1
+				panel["focus"] = (panel["focus"] + step) % (len(rows) + 1)
+				return None
+			entry["field"].key(key)
+			if key in ("enter", "esc"):
+				panel["editing"] = False
 			return None
-		entry["field"].key(key)
-		if key in ("enter", "esc"):
-			panel["editing"] = False
-		return None
 	if key in ("up", "down"):
 		step = -1 if key == "up" else 1
 		panel["focus"] = (panel["focus"] + step) % (len(rows) + 1)
@@ -298,18 +305,26 @@ def _right_widget(state, row, widget, x, y):
 		return None
 	if mode == "args":
 		panel = state.get("args") or {}
+		rows = panel.get("rows") or []
 		control = row.get("control")
-		if control is None:
-			panel["focus"] = len(panel.get("rows", []))
+		if control is not None:
+			try:
+				panel["focus"] = rows.index(control)
+			except ValueError:
+				# The row belongs to a panel the last frame painted, not this
+				# one: a stale hit does nothing (#141).
+				return None
+			if widget is control.get("field"):
+				widget.begin()
+				panel["editing"] = True
+			elif control.get("check") is not None:
+				control["check"].toggle()
+			return None
+		# Only the Run button presses from a row without a control. A click on
+		# the description, usage, COMMAND block, a blank row or an empty pane
+		# must not synthesise ENTER on the Run button's focus (#141).
+		if panel.get("run") is not None and widget is panel["run"]:
+			panel["focus"] = len(rows)
 			return _args_key(state, "enter")
-		try:
-			panel["focus"] = panel["rows"].index(control)
-		except ValueError:
-			pass
-		if widget is control.get("field"):
-			widget.begin()
-			panel["editing"] = True
-		elif control.get("check") is not None:
-			control["check"].toggle()
 		return None
 	return None

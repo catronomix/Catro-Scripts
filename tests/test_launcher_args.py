@@ -174,6 +174,31 @@ class NarrowWidthTest(unittest.TestCase):
                              "the field paints over the right frame border")
 
 
+class RightPaneClickTest(unittest.TestCase):
+    """#141: a right-pane click never indexes a stale or empty args row."""
+
+    def test_a_click_while_editing_does_not_press_enter(self):
+        parser = argparse.ArgumentParser()
+        parser.add_argument("source")
+        state, panel = _panel(
+            argspec.rows_from_spec(argspec.serialize(parser)))
+        state["mode"] = "args"
+        panel["rows"][0]["field"].begin()
+        panel["editing"] = True
+        row = {"line": "", "widgets": [], "control": None}
+        self.assertIsNone(views_tui._right_widget(state, row, object(), 0, 0))
+        self.assertEqual(panel["focus"], 0)
+        self.assertTrue(panel["editing"])
+
+    def test_the_run_button_runs_an_empty_arguments_pane(self):
+        state, panel = _panel([])
+        state["mode"] = "args"
+        panel["editing"] = True
+        row = {"line": "", "widgets": [(panel["run"], 2)], "control": None}
+        self.assertEqual(views_tui._right_widget(state, row, panel["run"], 0, 0),
+                         ("run", "script", "demo", []))
+
+
 class PlainInfoTest(unittest.TestCase):
     """#120: the browse pane lists args plainly, with no check widgets."""
 
