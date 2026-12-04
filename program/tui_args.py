@@ -241,17 +241,20 @@ def _args_key(state, key):
 		return None
 	if key in ("esc", "left"):
 		return _back(state) if key == "esc" else _leave_pane(state)
-	if key in ("enter", "space", "right") and rows \
+	if key in ("space", "right") and rows \
 			and panel["focus"] < len(rows):
+		# SPACE toggles only a focused checkbox; RIGHT is its arrow twin and
+		# also opens a positional's field. Neither executes.
 		entry = rows[panel["focus"]]
 		if entry.get("check") is not None:
 			entry["check"].toggle()
-		elif key == "enter":
-			# A positional has no check to flip: ENTER edits its field.
+		elif key == "right" and entry.get("field") is not None:
 			entry["field"].begin()
 			panel["editing"] = True
 		return None
 	if key in ("enter", "space", "right"):
+		# ENTER executes from every focus: any row, the Run button, or the
+		# empty pane. Required rows still block it with a named error.
 		missing = _missing_required(panel)
 		if missing:
 			panel["error"] = "Missing required: " + ", ".join(missing)
