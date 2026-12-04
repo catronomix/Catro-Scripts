@@ -68,6 +68,13 @@ This document provides instructions for AI agents working on the `catro-scripts`
     `tui/widgets.py`/`tui/widgetkit.py`, `tui/mouse.py` and
     `tui/colorpicker.py` own their frames, widgets and input; scripts do not
     lay out their own screens.
+  - **Script arguments**: the launcher's args screen derives flag names,
+    value-vs-boolean and hint text from each script's actual
+    `argparse.ArgumentParser` definitions through `utils/argspec.py`; the
+    docstring usage line is only a fallback for scripts that parse argv by
+    hand. Put new metadata introspection in `utils/` or `tui/`, never in the
+    launcher, and test behaviour rather than rendered literals (no snapshot
+    tests).
 - **Documentation**: 
   - Every script must have a clear title and a docstring using specific tab spacing for readability.
   - **Headers**: Every script must start with a descriptive comment title, followed by a Python docstring.

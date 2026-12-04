@@ -481,12 +481,39 @@ class LauncherViewTest(unittest.TestCase):
 		self.assertEqual(state["pane"], "left")
 		self.views.handle(state, "down")
 		self.views.handle(state, "down")
-		self.assertIsNone(self.views.handle(state, "space"))
-		self.assertEqual(state["mode"], "args")
-		self.assertEqual(self.views.handle(state, "enter"),
+		self.assertEqual(self.views.handle(state, "space"),
 						 ("run", "action", "clear", []))
-		self.views.handle(state, "esc")
 		self.assertEqual(self.views.handle(state, "esc"), "quit")
+
+	def test_argless_selection_hints_immediate_enter_and_runs(self):
+		state = self.state()
+		state["items"].insert(0, {
+			"kind": "script", "id": "bare", "label": "BARE", "description": "",
+			"path": "", "doc": "", "usage": [], "args": []})
+		state["focus"] = 0
+		screen = self.Screen()
+		self.views.draw(screen, state, self.cap())
+		self.assertIn("ENTER runs immediately", screen.getvalue())
+		self.assertEqual(self.views.handle(state, "enter"),
+						 ("run", "script", "bare", []))
+		self.assertEqual(state["mode"], "browse")
+		self.assertIsNone(state["args"])
+
+	def test_script_with_args_still_opens_the_args_screen(self):
+		state = self.state()
+		state["items"].insert(0, {
+			"kind": "script", "id": "tool", "label": "TOOL", "description": "",
+			"path": "", "doc": "", "usage": [], "args": ["file"]})
+		state["focus"] = 0
+		browse = self.Screen()
+		self.views.draw(browse, state, self.cap())
+		self.assertNotIn("ENTER runs immediately", browse.getvalue())
+		self.assertIsNone(self.views.handle(state, "enter"))
+		self.assertEqual(state["mode"], "args")
+		self.assertEqual(state["pane"], "right")
+		screen = self.Screen()
+		self.views.draw(screen, state, self.cap())
+		self.assertIn("Run", screen.getvalue())
 
 	def test_args_screen_passes_checks_and_field_values_as_argv(self):
 		state = self.state()
@@ -534,6 +561,67 @@ class LauncherViewTest(unittest.TestCase):
 		self.assertEqual(self.views.handle(state, "enter"),
 						 ("run", "script", "tool", ["D:\\Videos\\clip.mp4"]))
 
+	def test_newfile_args_come_from_its_argparse_definitions(self):
+		"""#80: real flags and hints, not the docstring usage tokens."""
+		records = ({"id": "newfile", "name": "NEWFILE", "size": 0,
+					"description": ""},)
+		item = self.views.build_items(records, {})[0]
+		specs = item["args"]
+		self.assertEqual([spec["name"] for spec in specs],
+						 ["-d/--dirs", "-sd/--subdir", "-f/--files"])
+		self.assertEqual([spec["flag"] for spec in specs],
+						 ["-d", "-sd", "-f"])
+		self.assertFalse(any(spec["boolean"] for spec in specs))
+		self.assertEqual([spec["hint"] for spec in specs],
+						 ["dirs...", "subdirs...", "files..."])
+
+	def test_boolean_and_value_arguments_are_split_from_argparse(self):
+		"""#80: store_true flags are boolean, value flags carry a hint."""
+		records = ({"id": "count", "name": "COUNT", "size": 0,
+					"description": ""},)
+		specs = {spec["dest"]: spec for spec in
+				 self.views.build_items(records, {})[0]["args"]}
+		self.assertTrue(specs["raw"]["boolean"])
+		self.assertTrue(specs["all"]["boolean"])
+		self.assertFalse(specs["dirs"]["boolean"])
+		self.assertEqual(specs["dirs"]["hint"], "dirs")
+
+	def test_empty_value_field_draws_its_hint(self):
+		"""#80: an empty value field is visible as [hint] even unfocused."""
+		spec = {"name": "-d/--dirs", "flag": "-d", "dest": "dirs",
+				"boolean": False, "hint": "dirs...", "multi": True}
+		state = self.state()
+		state["items"].insert(0, {
+			"kind": "script", "id": "tool", "label": "TOOL", "description": "",
+			"path": "", "doc": "", "usage": [], "args": [spec]})
+		state["focus"] = 0
+		self.views.handle(state, "enter")
+		screen = self.Screen()
+		self.views.draw(screen, state, self.cap())
+		self.assertIn("[dirs...]", screen.getvalue())
+
+	def test_typing_checks_and_edits_then_up_leaves_the_field(self):
+		"""#80: typing on a row enables it and edits; up/down leave the field."""
+		spec = {"name": "-d/--dirs", "flag": "-d", "dest": "dirs",
+				"boolean": False, "hint": "dirs...", "multi": True}
+		state = self.state()
+		state["items"].insert(0, {
+			"kind": "script", "id": "tool", "label": "TOOL", "description": "",
+			"path": "", "doc": "", "usage": [], "args": [spec]})
+		state["focus"] = 0
+		self.views.handle(state, "enter")
+		self.views.handle(state, "p")
+		row = state["args"]["rows"][0]
+		self.assertTrue(row["check"].value)
+		self.assertTrue(state["args"]["editing"])
+		self.assertEqual(row["field"].value, "p")
+		self.views.handle(state, "a")
+		self.assertEqual(row["field"].value, "pa")
+		self.views.handle(state, "down")
+		self.assertFalse(state["args"]["editing"])
+		self.assertEqual(state["args"]["focus"], 1)
+		self.assertEqual(self.views._args_argv(state["args"]), ["-d", "pa"])
+
 	def test_edit_returns_the_focused_file(self):
 		state = self.state()
 		result = self.views.handle(state, "e")
@@ -579,8 +667,8 @@ class LauncherViewTest(unittest.TestCase):
 			"options")
 		self.views.handle(state, "enter")
 		self.views.draw(self.Screen(), state, self.cap())
-		keys = [row["key"] for row in state["options"]["rows"]]
-		for _ in range(keys.index("save")):  # walk down to the Save button
+		for _ in range(state["options"]["rows"].index(
+				state["options"]["rows"][-1])):  # walk down to the buttons row
 			self.views.handle(state, "down")
 		tui.config.CONFIG_FILE = self.folder  # a directory: writes raise OSError
 		self.views.handle(state, "enter")
@@ -588,6 +676,80 @@ class LauncherViewTest(unittest.TestCase):
 		self.views.draw(screen, state, cap)
 		self.assertIs(state["saved"], False)
 		self.assertIn("[warn]", screen.getvalue())
+
+	def test_options_pane_shows_exactly_seven_controls_one_per_row(self):
+		state = self.state()
+		state["focus"] = [item["kind"] for item in state["items"]].index(
+			"options")
+		self.views.handle(state, "enter")
+		screen = self.Screen()
+		self.views.draw(screen, state, self.cap())
+		rows = state["options"]["rows"]
+		self.assertEqual(len(rows), 7)
+		text = tui.text.strip_ansi(screen.getvalue())
+		lines = text.splitlines()
+		labels = ["Theme", "Inline scripts: use embedded terminal",
+				  "TUI scripts: use embedded terminal",
+				  "Print command history on close", "Preferred editor:",
+				  "Save history"]
+		hits = []
+		for label in labels:
+			found = [index for index, line in enumerate(lines) if label in line]
+			self.assertTrue(found, "missing control: " + label)
+			hits.append(found[0])
+		self.assertEqual(len(set(hits)), len(labels),
+						 "controls must each own a row")
+		self.assertIn("<script filename>", lines[hits[4]])
+		buttons = [index for index, line in enumerate(lines)
+				   if "Save" in line and "Revert" in line and "Cancel" in line]
+		self.assertEqual(len(buttons), 1, "Save/Revert/Cancel must share a row")
+		self.assertNotIn(buttons[0], hits)
+
+	def test_options_save_persists_and_revert_reloads_from_disk(self):
+		state = self.state()
+		state["focus"] = [item["kind"] for item in state["items"]].index(
+			"options")
+		self.views.handle(state, "enter")
+		self.views.draw(self.Screen(), state, self.cap())
+		rows = state["options"]["rows"]
+		rows[1]["widget"].toggle()          # inline terminal
+		rows[4]["widget"].value = "nano -w"  # editor command
+		rows[5]["limit"].value = "42"        # max entries
+		state["options"]["focus"] = 6        # the buttons row: Save is selected
+		self.views.handle(state, "enter")
+		self.assertIs(state["saved"], True)
+		self.assertEqual(tui.config.get("tui", "inline_terminal"), "1")
+		self.assertEqual(tui.config.get("tui", "editor"), "nano -w")
+		self.assertEqual(tui.config.get("tui", "history_limit"), "42")
+		state["options"]["focus"] = 6
+		self.views.handle(state, "right")    # Revert
+		self.views.handle(state, "enter")
+		self.assertIsNone(state["options"])
+		self.views.draw(self.Screen(), state, self.cap())
+		reloaded = state["options"]["rows"]
+		self.assertEqual(reloaded[4]["widget"].value, "nano -w",
+						 "Revert must reload the saved editor command")
+		self.assertEqual(reloaded[5]["limit"].value, "42")
+
+	def test_options_revert_button_reloads_and_cancel_discards(self):
+		state = self.state()
+		state["focus"] = [item["kind"] for item in state["items"]].index(
+			"options")
+		self.views.handle(state, "enter")
+		self.views.draw(self.Screen(), state, self.cap())
+		state["options"]["rows"][4]["widget"].value = "vim"
+		state["options"]["focus"] = 6
+		self.views.handle(state, "right")   # Revert
+		self.views.handle(state, "enter")
+		self.views.draw(self.Screen(), state, self.cap())
+		self.assertEqual(state["options"]["rows"][4]["widget"].value, "")
+		state["options"]["rows"][4]["widget"].value = "vim"
+		state["options"]["focus"] = 6
+		self.views.handle(state, "right")   # Revert
+		self.views.handle(state, "right")   # Cancel
+		self.views.handle(state, "enter")
+		self.assertEqual(state["pane"], "left")
+		self.assertIsNone(state["options"])
 
 	def test_end_key_clamps_help_scroll_so_up_moves(self):
 		cap = tui.Capabilities(level="16", unicode=True, width=80,
