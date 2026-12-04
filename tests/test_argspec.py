@@ -135,20 +135,25 @@ class FallbackTest(unittest.TestCase):
 		self.assertTrue(specs[0]["boolean"])
 
 	def test_unresolvable_build_parser_falls_back_without_raising(self):
-		# The probe must live inside the checkout, or `_module_name` returns
-		# None before the child ever imports it and the raise is never reached.
-		fd, name = tempfile.mkstemp(dir=REPO_ROOT, suffix=".py")
-		os.close(fd)
-		path = Path(name)
+		# The probe must resolve as a module, or `_module_name` returns None
+		# before the child ever imports it and the raise is never reached. It is
+		# written outside the checkout (which the suite write-guards) and the
+		# resolver's root is pointed at that temp dir; the real root stays on the
+		# child's PYTHONPATH so `utils.argspec` still imports.
+		folder = Path(tempfile.mkdtemp())
+		path = folder / "unresolvable_probe.py"
+		path.write_text(
+			"def build_parser():\n\traise RuntimeError('boom')\n",
+			encoding="utf-8")
 		try:
-			path.write_text(
-				"def build_parser():\n\traise RuntimeError('boom')\n",
-				encoding="utf-8")
-			self.assertIsNotNone(argspec._module_name(str(path)))
-			self.assertIsNone(argspec.runtime_spec(str(path)))
-			self.assertEqual(argspec.describe(str(path)), [])
+			with mock.patch.object(argspec, "REPO_ROOT", str(folder)), \
+					mock.patch.dict(os.environ,
+									{"PYTHONPATH": str(REPO_ROOT)}):
+				self.assertIsNotNone(argspec._module_name(str(path)))
+				self.assertIsNone(argspec.runtime_spec(str(path)))
+				self.assertEqual(argspec.describe(str(path)), [])
 		finally:
-			path.unlink()
+			shutil.rmtree(folder, ignore_errors=True)
 
 	def test_missing_script_describes_as_empty(self):
 		self.assertEqual(argspec.describe(os.path.join(REPO_ROOT, "nope.py")),
