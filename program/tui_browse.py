@@ -245,6 +245,22 @@ def _move(state, delta):
 	state["scroll_follow"] = {}
 
 
+def _page(state, step):
+	"""Move the focus by one visible page, clamped at the list ends.
+
+	PGUP/PGDN use the focused section's interior height (recorded by the
+	painter as `left_page`) and, unlike the wrapping arrows, stop at the first
+	and last item. A page move resumes the scroll chase just like an arrow.
+	"""
+	count = len(state["items"])
+	if not count:
+		return
+	page = max(1, int(state.get("left_page") or 10))
+	state["focus"] = max(0, min(count - 1, state["focus"] + step * page))
+	state["args"] = None
+	state["scroll_follow"] = {}
+
+
 def _move_history(state, step):
 	"""Move the right pane's history selection by `step` rows."""
 	if not state["history"]:
@@ -333,6 +349,10 @@ def _browse_key(state, key):
 		if pane == "left":
 			state["focus"] = 0 if key == "home" else len(state["items"]) - 1
 			state["scroll_follow"] = {}
+		return None
+	if key in ("pageup", "pagedown"):
+		if pane == "left":
+			_page(state, 1 if key == "pagedown" else -1)
 		return None
 	if key in ("tab", "shift-tab"):
 		state["pane"] = "right" if pane == "left" else "left"
