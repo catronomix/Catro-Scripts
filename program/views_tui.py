@@ -144,6 +144,8 @@ def _script_item(record):
 def _uses_tui(path):
 	"""A script that imports `tui` drives the screen itself, so it is a TUI
 	script for the `tui_terminal` toggle; everything else is inline."""
+	if not path:
+		return False
 	with open(path, encoding="utf-8", errors="replace") as handle:
 		return bool(_TUI_IMPORT.search(handle.read()))
 
