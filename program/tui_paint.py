@@ -10,6 +10,11 @@ Every frame's last row is painted by `tui.bottomline.paint()` from the state
 `_bottom_context()` derives, so the contextual help (menu left/right, args,
 args editing, options, history, help, running console and its exit line) lives
 in one seam. `tui.bottomline`'s docstring is the full key map.
+
+The frame ends in the terminal's bottom-right wrap cell, so `draw()` hides the
+hardware cursor again and parks it at home after every paint: a host that
+reveals the hidden cursor must never blink it in that corner (#139). The
+painted field caret is a canvas cell and is untouched.
 """
 
 import os
@@ -275,6 +280,12 @@ def draw(screen, state, cap):
 	context, status = _bottom_context(state)
 	tui.bottomline.paint(canvas, context, width, cap, status=status)
 	canvas.render(full=not streaming)
+	# A frame's last cell is the terminal's bottom-right wrap cell, so the
+	# hardware cursor parks exactly in the corner between frames (#139). A
+	# host that reveals the hidden cursor would blink it there; hide it again
+	# and park it at home, where no pane content lives.
+	screen.write(tui.screen.CURSOR_HIDE + tui.screen.HOME)
+	screen.flush()
 
 
 def _paint_right(canvas, state, x, y, width, height, cap):

@@ -295,6 +295,8 @@ def install_test_guard():
 _HOME = re.compile(r"\033\[H")
 _CUP = re.compile(r"\033\[(\d+);(\d+)H")
 _SGR = re.compile(r"\033\[([0-9;]*)m")
+# Private modes (cursor hide/show and friends) are terminal state, not cells.
+_PRIVATE = re.compile(r"\033\[\?[0-9;]*[hl]")
 
 
 class SgrTerminal:
@@ -370,6 +372,10 @@ def replay(frame):
 		match = _SGR.match(frame, index)
 		if match:
 			terminal.feed(match.group(1))
+			index = match.end()
+			continue
+		match = _PRIVATE.match(frame, index)
+		if match:
 			index = match.end()
 			continue
 		if frame[index] == "\n":

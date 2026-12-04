@@ -142,6 +142,24 @@ class FooterTest(unittest.TestCase):
 			self.assertIn(token, doc)
 
 
+class CursorParkTest(unittest.TestCase):
+	"""#139: a frame must never leave the hardware cursor in the corner.
+
+	A full frame's last cell is the terminal's bottom-right wrap cell, so the
+	cursor lands exactly there between frames. A host that reveals the hidden
+	cursor then blinks a stray one in the corner; every frame hides it again and
+	parks it at home, which this replays through the shipped VT parser.
+	"""
+
+	def test_a_frame_hides_and_homes_the_hardware_cursor(self):
+		from tui.vtscreen import VTScreen
+		screen = FakeScreen()
+		tui_paint.draw(screen, _state(), TRUE)
+		vt = VTScreen(100, 30)
+		vt.feed(screen.frame())
+		self.assertIsNone(vt.cursor)
+
+
 class BlitTest(unittest.TestCase):
 	"""#128: a cell carries the whole SGR run, not just its last code."""
 
