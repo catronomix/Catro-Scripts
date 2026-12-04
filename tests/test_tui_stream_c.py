@@ -321,11 +321,46 @@ class MousePaneTests(unittest.TestCase):
 			self.state, ("press", 32, 29, ())))
 		self.assertEqual(self.session.written, [])
 
-	def test_a_chrome_click_still_activates_while_streaming(self):
+	def test_a_click_outside_the_grid_never_moves_the_selection(self):
+		# #137: a press on the menu while a session runs must not focus or
+		# activate another row - that would abandon the stream mid-run.
 		self.enable_reporting()
-		self.state["left_hits"] = {5: 0}
+		self.state["items"].append(dict(self.state["items"][0], id="other",
+										label="other"))
+		self.state["left_hits"] = {5: 1}
 		self.state["left_width"] = 30
 		self.assertIsNone(views_tui.handle(self.state, "mouse:press:5:5"))
+		self.assertEqual(self.state["focus"], 0)
+		self.assertEqual(self.state["mode"], "stream")
+
+	def test_a_wheel_notch_outside_the_grid_never_scrolls_the_menu(self):
+		self.enable_reporting()
+		self.state["left_width"] = 30
+		self.state["left_frames"] = {"Scripts": (0, 10, 5, 20)}
+		self.assertIsNone(views_tui.handle(self.state, "mouse:wheel-down:3:4"))
+		self.assertEqual(self.state.get("scroll", {}), {})
+		self.assertEqual(self.state["focus"], 0)
+		self.assertEqual(self.state["mode"], "stream")
+
+	def test_a_wheel_notch_after_exit_scrolls_the_finished_console(self):
+		# #137: review scrolling must survive the stream mode that stays on
+		# after the child exits.
+		self.session.chunks.append(
+			b"".join(b"line %d\r\n" % index for index in range(40)))
+		_draw(self.state)
+		self.session.status = stream.EXITED
+		info = self.state["stream"]
+		last = self.session.screen.total - info["page"]
+		self.assertGreater(last, 0)
+		self.assertIsNone(info["scroll"])
+		self.assertIsNone(views_tui.handle(self.state, "mouse:wheel-up:40:5"))
+		self.assertEqual(info["scroll"], last - 1)
+		self.assertEqual(self.state["mode"], "stream")
+
+	def test_enter_while_streaming_is_forwarded_and_starts_no_run(self):
+		self.assertIsNone(views_tui.handle(self.state, "enter"))
+		self.assertEqual(self.session.written, [b"\r"])
+		self.assertEqual(self.state["mode"], "stream")
 
 
 class LauncherPolishTests(unittest.TestCase):

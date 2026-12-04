@@ -25,8 +25,10 @@ Keys:
 	UP/DOWN/PgUp/PgDn/HOME/END  scroll the embedded pane after a child exits
 	MOUSE		hover shades a row, press selects/activates; the wheel only
 			scrolls the frame under the pointer and never moves the focus;
-			inside the embedded pane the event goes to a child that enabled
-			mouse reporting
+			while a session streams, only a child that enabled mouse
+			reporting receives events inside its grid and the rest is
+			dropped; once the child exits the wheel scrolls the finished
+			console for review (#137)
 
 The `[tui] inline_terminal` / `tui_terminal` options switch a run from "leave
 the launcher and exit to the shell" to "run it on a real pseudo-terminal in the
@@ -92,13 +94,21 @@ def handle(state, key):
 	# The live pane owns every key first: Ctrl-C, ESC, Q and the movement
 	# tokens are forwarded to the child, and only the kill chords stay local.
 	# Mouse events are forwarded only inside the child's grid and only when the
-	# child enabled reporting; the rest is launcher chrome (#116).
+	# child enabled reporting; while the session is live every other mouse
+	# event is dropped (#137), so a click, wheel notch or hover can never move
+	# the selection, open a screen or start another run. Once the child exits
+	# the event falls through to the normal handler, so the wheel scrolls the
+	# finished console for review.
 	if state.get("mode") == "stream":
 		event = tui.mouse.parse_token(key)
 		if event is not None:
 			if _stream_mouse(state, event):
 				return None
-			return _mouse(state, event)
+			info = state.get("stream") or {}
+			session = info.get("session")
+			if session is not None and not session.alive:
+				return _mouse(state, event)
+			return None
 		return _stream_key(state, key)
 	if key == "ctrl-c":
 		return "quit"
