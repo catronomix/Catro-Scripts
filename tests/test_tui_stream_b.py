@@ -93,7 +93,7 @@ class EncoderTests(unittest.TestCase):
 		self.assertEqual(vtinput.encode("ctrl-z"), b"\x1a")
 
 	def test_both_kill_chords_are_local_and_never_bytes(self):
-		for token in ("ctrl-pause", "ctrl-break", "ctrl-shift-q", "ctrl-q"):
+		for token in ("pause", "ctrl-q"):
 			self.assertIs(vtinput.encode(token), vtinput.KILL, token)
 		self.assertNotIsInstance(vtinput.KILL, bytes)
 		self.assertEqual(vtinput.encode("mouse:down:1:1"), b"")
@@ -147,6 +147,39 @@ class SessionTests(unittest.TestCase):
 		term.closed = True
 		self.assertTrue(wait_for(lambda: session.status == stream.EXITED))
 		self.assertFalse(session.write(b"q"))
+
+	def test_write_rejects_non_bytes_instead_of_stringifying_the_sentinel(self):
+		term = FakePty([b"x"])
+		session = stream.Session(spawn=lambda *a, **k: term)
+		session.start(["child"], 8, 1)
+		with self.assertRaises(TypeError):
+			session.write(vtinput.KILL)
+		with self.assertRaises(TypeError):
+			session.write("q")
+		self.assertEqual(term.written, [])
+
+	def test_a_restart_starts_from_a_clean_queue_error_and_thread(self):
+		def broken(*args, **kwargs):
+			raise conpty.TransportError("boom")
+		session = stream.Session(spawn=broken)
+		self.assertFalse(session.start(["one"]))
+		self.assertIn("boom", session.error)
+
+		first = FakePty([b"OLD"])
+		session._spawn = lambda *a, **k: first
+		self.assertTrue(session.start(["two"], 3, 1))
+		self.assertIsNone(session.error)
+		first.closed = True
+		self.assertTrue(wait_for(lambda: session.status == stream.EXITED))
+
+		second = FakePty([])
+		session._spawn = lambda *a, **k: second
+		self.assertTrue(session.start(["three"], 3, 1))
+		self.assertEqual(session.feed(), 0)
+		self.assertEqual(blitted(session.screen, 3, 1), "   ")
+		self.assertEqual(session.status, stream.RUNNING)
+		second.closed = True
+		self.assertTrue(wait_for(lambda: session.status == stream.START_FAILED))
 
 	def test_kill_tree_escalates_taskkill_to_force_and_closes(self):
 		term = FakePty([b"running"])
@@ -202,6 +235,14 @@ class ScrollbackOptionTests(unittest.TestCase):
 		control.field.begin()
 		control.field.value = "9"
 		self.assertFalse(control.save())
+		self.assertFalse(self.file.exists())
+
+	def test_a_direct_save_without_editing_still_validates(self):
+		# commit() returns True for a field that was never being edited, so
+		# save() used to persist "9"/"abc" straight to config.ini.
+		for value in ("9", "abc"):
+			control = stream_options.ScrollbackControl(value=value)
+			self.assertFalse(control.save(), value)
 		self.assertFalse(self.file.exists())
 
 	def test_the_control_draws_its_label_value_and_buttons(self):

@@ -66,6 +66,7 @@ class Session:
 		self._term = None
 		self._queue = queue.Queue()
 		self._thread = None
+		self._generation = 0
 		self._closer = None
 		self.screen = None
 		self.status = IDLE
@@ -75,6 +76,14 @@ class Session:
 		"""Spawn the child and begin pumping; False when the start failed."""
 		if self.status == RUNNING:
 			raise RuntimeError("session already running")
+		# A restart is a new run: the previous queue, error and pump thread must
+		# not leak into it. The generation also stops an old pump that is still
+		# winding down from writing into the new queue or changing its status.
+		self._generation += 1
+		generation = self._generation
+		self._queue = queue.Queue()
+		self.error = None
+		self._thread = None
 		try:
 			term = self._spawn(argv, columns=columns, lines=lines,
 							   cwd=cwd, env=env)
@@ -85,8 +94,8 @@ class Session:
 		self._term = term
 		self.screen = vtscreen.VTScreen(columns, lines, scrollback=self._scrollback)
 		self.status = RUNNING
-		self._thread = threading.Thread(target=self._pump, name="stream-pump",
-										daemon=True)
+		self._thread = threading.Thread(target=self._pump, args=(term, generation),
+										name="stream-pump", daemon=True)
 		self._thread.start()
 		return True
 
@@ -114,9 +123,12 @@ class Session:
 
 	def write(self, data):
 		"""Forward bytes to the child; False when it is not running."""
+		if not isinstance(data, (bytes, bytearray)):
+			raise TypeError("session.write() takes bytes, not "
+							+ type(data).__name__)
 		if self.status != RUNNING or self._term is None:
 			return False
-		self._term.write(data)
+		self._term.write(bytes(data))
 		return True
 
 	def resize(self, columns, lines):
@@ -160,13 +172,14 @@ class Session:
 					return False
 		return True
 
-	def _pump(self):
-		term = self._term
+	def _pump(self, term, generation):
 		received = 0
 		try:
-			while True:
+			while generation == self._generation:
 				chunk = term.pump()
 				if chunk:
+					if generation != self._generation:
+						return
 					received += len(chunk)
 					self._queue.put(chunk)
 					continue
@@ -174,9 +187,11 @@ class Session:
 					break
 				time.sleep(_PUMP_PAUSE)
 		except Exception as error:  # the reader boundary must not strand status
-			if self.status == RUNNING:
+			if generation == self._generation and self.status == RUNNING:
 				self.status = EXITED
 				self.error = str(error)
+			return
+		if generation != self._generation:
 			return
 		if self.status == RUNNING and received == 0:
 			self.status = START_FAILED

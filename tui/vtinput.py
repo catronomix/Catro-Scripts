@@ -8,17 +8,19 @@ expects, and the two local kill chords. Everything is a pure function over a
 token, so the encoder is testable without a keyboard or a pty.
 
 `encode(token)` returns `bytes` to forward, or the `KILL` sentinel when the
-token is one of the chords the pane must handle itself: Ctrl-Pause/Break or
-Ctrl-Shift-Q. `KILL` is never a byte string, so a caller that forgets the check
-fails loudly instead of killing the child's foreground process by accident.
+token is one of the chords the pane must handle itself: `pause` or `ctrl-q`.
+`KILL` is never a byte string, and `tui.keys` only produces the spellings below,
+so a caller that forgets the check gets a `TypeError` from `Session.write`
+instead of killing the child's foreground process by accident.
 
 Ctrl-C is deliberately forwarded (`b"\\x03"`): scripts need to interrupt their
 own children the normal way. Only the two approved chords stay local.
 
-Known limit: a terminal cannot report the Shift modifier on Ctrl-Shift-Q - both
+Known limits: a terminal cannot report the Shift modifier on Ctrl-Shift-Q - both
 `ctrl-q` and the shifted form arrive as `0x11` - so every `ctrl-q` token counts
-as the chord. `pause`/`break` are the tokens `tui.keys` emits for the special
-key once it maps it (the Windows console reports Pause separately from Break).
+as the chord. Windows also sends the Pause key as `\\x00\\x45` with or without
+Ctrl, so every Pause press is the chord. Ctrl-Break is a console control event,
+not a keystroke, so it never becomes a token and no `break` spelling exists.
 
 Usage:
 	from tui import vtinput
@@ -32,12 +34,10 @@ Usage:
 # Returned instead of bytes when the token is a local kill chord.
 KILL = object()
 
-# Ctrl-Pause/Break and Ctrl-Shift-Q, in the token spellings either platform
-# can produce. `ctrl-q` is included because Shift is not reported (see above).
-_KILL = frozenset((
-	"ctrl-pause", "pause", "ctrl-break", "break",
-	"ctrl-shift-q", "shift-ctrl-q", "ctrl-q", "ctrl-Q",
-))
+# Pause and Ctrl-Shift-Q in the spellings the key layer can produce. Pause
+# carries no Ctrl and Ctrl-Shift-Q carries no Shift from a terminal, so these
+# two are the whole chord set.
+_KILL = frozenset(("pause", "ctrl-q"))
 
 _KEYS = {
 	"up": b"\x1b[A", "down": b"\x1b[B", "right": b"\x1b[C", "left": b"\x1b[D",

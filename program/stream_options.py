@@ -100,6 +100,9 @@ class ScrollbackControl:
 
 	def save(self):
 		"""Persist the current field value; False when invalid or unwritable."""
+		# commit() only validates a live draft, so put the field in edit mode
+		# first: a direct save() of an out-of-range value must be rejected too.
+		self.field.begin()
 		if not self.field.commit():
 			return False
 		self.saved = config.set("tui", SCROLLBACK_KEY, self.field.value)
