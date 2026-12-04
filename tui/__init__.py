@@ -26,6 +26,7 @@ Layout:
 	canvas    the double-buffered cell grid and the frame emitter
 	sgr       the SGR state machine behind the canvas emitters (leaf, no tui imports)
 	keys      raw mode, key decoding, background KeyReader
+	console_break  route Ctrl-Pause (CTRL_BREAK_EVENT) to one callback
 	mouse     SGR mouse reporting, decoding and restore
 	widgetkit widget base, clipping panel, focus styling, small-terminal fallback
 	widgets   buttons, fields, list, scrollbar (re-exports widgetkit)
@@ -51,7 +52,7 @@ Usage:
 	from tui import caps, palette, table
 """
 
-from . import bottomline, canvas, caps, chrome, chrome_controls, chrome_panels, color_levels, color_math, colorpicker, colorpicker_panel, config, hyperlink, keys, loop, mouse, output, overwrite, palette, pager, progress, prompts, screen, sgr, table, table_glyphs, text, vtinput, widgetkit, widgets
+from . import bottomline, canvas, caps, chrome, chrome_controls, chrome_panels, color_levels, color_math, colorpicker, colorpicker_panel, config, console_break, hyperlink, keys, loop, mouse, output, overwrite, palette, pager, progress, prompts, screen, sgr, table, table_glyphs, text, vtinput, widgetkit, widgets
 from .caps import Capabilities, detect, init_ansi, require_tty
 from .chrome import (button, field, fill, header, menu, panel, rule, scrollbar,
 					 status, status_panel)
@@ -74,7 +75,8 @@ from .widgets import (Button, CheckField, Clip, ListBox, Panel,
 
 __all__ = [
 	"bottomline", "canvas", "caps", "chrome", "chrome_controls", "chrome_panels",
-	"color_levels", "color_math", "colorpicker", "config", "keys", "loop",
+	"color_levels", "color_math", "colorpicker", "config", "console_break",
+	"keys", "loop",
 	"hyperlink", "mouse", "output", "overwrite", "palette", "pager", "progress",
 	"prompts", "screen", "table", "table_glyphs", "text", "vtinput",
 	"widgetkit", "widgets",

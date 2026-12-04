@@ -10,8 +10,11 @@ backspace, delete, tab, shift-tab, space, pause, ctrl-a .. ctrl-z, or the
 character itself. A bare ESC is told apart from an escape sequence by a short
 read timeout. `pause` is the Windows Pause key: the console sends the same
 `\\x00\\x45` scan code with or without Ctrl, so every Pause press arrives here
-as `pause`. Ctrl-Break is a console control event, not a keystroke, so it never
-reaches this decoder and has no token.
+as `pause`. With `ENABLE_VIRTUAL_TERMINAL_INPUT` on (the launcher's mouse
+reporting turns it on), the console's key table emits Pause as SUB (0x1a) - the
+same byte Ctrl-Z produces - so on that path the decoder answers `pause` for
+SUB too (#144). Ctrl-Break is a console control event, not a keystroke, so it
+never reaches this decoder and has no token; `tui.console_break` routes it.
 An unmapped Windows special key (`\\x00`/`\\xe0` plus a byte the table does not
 know) is dropped here and the next key is read, so a consumer never sees a
 `None` - which a loop reads as EOF - or a wrong action from a key it does not
@@ -387,6 +390,11 @@ def _windows_token(msvcrt):
 	if first == b"\x1b":
 		return _decode_escape_with(lambda: _read_more_windows(msvcrt))
 	token = decode_key(first.decode("utf-8", "ignore"))
+	if token == "ctrl-z" and mouse._windows_input is not None:
+		# The VT input table emits Pause as SUB (0x1a), the byte Ctrl-Z also
+		# produces, so on a console with VT input on Pause has no spelling of
+		# its own. Every SUB is taken as the chord (#144); Ctrl-Z is the cost.
+		return "pause"
 	return _DROP if token is None else token
 
 

@@ -329,6 +329,17 @@ class WindowsKeyTests(unittest.TestCase):
 		# Ctrl; Ctrl-Break is a console control event and never arrives here.
 		self.assertEqual(self.read(b"\x00", b"E"), "pause")
 
+	def test_windows_pause_under_vt_input_is_the_sub_byte(self):
+		# With ENABLE_VIRTUAL_TERMINAL_INPUT the console's key table emits Pause
+		# as SUB (0x1a); decoding it as ctrl-z forwarded it to the child, so the
+		# chord never fired while streaming (#144).
+		with mock.patch.object(keys.mouse, "_windows_input", ("handle", 0)):
+			self.assertEqual(self.read(b"\x1a"), "pause")
+
+	def test_windows_ctrl_z_stays_ctrl_z_without_vt_input(self):
+		with mock.patch.object(keys.mouse, "_windows_input", None):
+			self.assertEqual(self.read(b"\x1a"), "ctrl-z")
+
 	def test_windows_vt_digits_reach_the_same_table(self):
 		self.assertEqual(self.read(b"\x1b", b"[", b"6", b"~"), "pagedown")
 
