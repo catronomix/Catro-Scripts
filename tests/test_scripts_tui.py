@@ -753,6 +753,23 @@ class LauncherViewTest(unittest.TestCase):
 		self.views.handle(state, "up")
 		self.assertEqual(state["history_focus"], 0)
 
+	def test_history_keyboard_movement_resumes_follow_after_the_wheel(self):
+		state = self.state()
+		state["mode"] = "history"
+		state["pane"] = "right"
+		state["history"] = ["script:s{}".format(index)
+							for index in range(40)]
+		self.views.draw(self.Screen(80, 14), state, self.cap())
+		for _ in range(20):
+			self.views.handle(state, "mouse:wheel-down:40:6")
+		self.assertGreater(state["history_scroll"], 1,
+						   "the wheel scrolled away")
+		self.views.handle(state, "down")
+		screen = self.Screen(80, 14)
+		self.views.draw(screen, state, self.cap())
+		self.assertIn("> catro-scripts s1", screen.getvalue(),
+					  "the moved selection must scroll back into view")
+
 	def test_wheel_over_a_list_scrolls_its_frame_without_activating(self):
 		state = self.state()
 		records = tuple(

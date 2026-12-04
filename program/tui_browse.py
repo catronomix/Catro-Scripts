@@ -308,9 +308,9 @@ def _leave_pane(state):
 def _history_key(state, key):
 	entries = state["history"]
 	if key in ("up", "down") and entries:
-		state["history_focus"] = (
-			(state["history_focus"] + (1 if key == "down" else -1))
-			% len(entries))
+		# Keyboard movement resumes the chase the wheel stopped, so the
+		# selection never stays off-window after a scroll (#132).
+		_move_history(state, 1 if key == "down" else -1)
 		return None
 	if key in ("enter", "space", "right") and entries:
 		kind, name = _split_token(entries[state["history_focus"]])
