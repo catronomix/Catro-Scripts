@@ -112,18 +112,35 @@ def _arg_spec(arg):
 			"boolean": False, "hint": arg.lstrip("-") or arg, "multi": False}
 
 
+def _field_hint(spec):
+	"""The empty field's greyed placeholder: hint, plus a real default."""
+	hint = spec.get("hint", "")
+	default = spec.get("default")
+	if default is None or default == "":
+		return hint
+	return "{}={}".format(hint, default) if hint else str(default)
+
+
 def _script_item(record):
 	path = scan.script_path(record["id"])
 	doc = views_help.get_docstring(path) or ""
-	usage = _usage(doc)
-	# Real argparse definitions first; the usage line is only a fallback for
-	# scripts that still parse their own argv.
-	arguments = argspec.describe(path) or _arguments(usage)
+	# Arguments resolve when the item is first drawn or opened, so a build_parser
+	# subprocess runs only for the focused script, never for every row at start.
 	return {
 		"kind": "script", "id": record["id"], "label": record["name"],
 		"description": record["description"], "path": path, "doc": doc,
-		"usage": usage, "args": arguments,
+		"usage": _usage(doc), "args": None,
 	}
+
+
+def _item_args(item):
+	"""The item's argument rows, resolved once on first use."""
+	if item.get("args") is None:
+		# Real argparse definitions first; the usage line is only a fallback for
+		# scripts that still parse their own argv.
+		item["args"] = (argspec.describe(item["path"])
+						or _arguments(item["usage"]))
+	return item["args"]
 
 
 def _action_item(name, details):
@@ -286,7 +303,7 @@ def _ink(text, cap, *, fg="fg", bold=False):
 
 def _runs_immediately(item):
 	"""A script/action with no arguments runs straight from the browse pane."""
-	return item["kind"] in ("script", "action") and not item["args"]
+	return item["kind"] in ("script", "action") and not _item_args(item)
 
 
 def _browse_rows(item, width, cap):
@@ -299,10 +316,11 @@ def _browse_rows(item, width, cap):
 		rows.append(_ink("USAGE", cap, fg="header-fg", bold=True))
 		for line in item["usage"]:
 			rows.append(_ink(tui.truncate("  " + line, width - 6), cap))
-	if item["args"]:
+	arguments = _item_args(item)
+	if arguments:
 		rows.append("")
 		rows.append(_ink("ARGUMENTS", cap, fg="header-fg", bold=True))
-		for arg in item["args"]:
+		for arg in arguments:
 			spec = _arg_spec(arg)
 			rows.append(_ink(tui.truncate("  [ ] " + spec["name"], width - 6),
 							 cap, fg="fg-muted"))
@@ -510,7 +528,7 @@ def _args_panel(state, width, cap):
 	if panel and panel.get("id") == item["id"]:
 		return panel
 	rows = []
-	for arg in item["args"]:
+	for arg in _item_args(item):
 		spec = _arg_spec(arg)
 		row = {
 			"name": spec["name"],
@@ -522,7 +540,7 @@ def _args_panel(state, width, cap):
 		}
 		if not spec.get("boolean"):
 			row["field"] = tui.TextField(
-				0, 0, "", width=max(8, width - 31), hint=spec.get("hint", ""),
+				0, 0, "", width=max(8, width - 31), hint=_field_hint(spec),
 				cap=cap)
 		rows.append(row)
 	run = tui.Button(0, 0, "Run", cap=cap)

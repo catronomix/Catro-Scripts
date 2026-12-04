@@ -23,6 +23,7 @@ jsonl_debug.log
 # tui style preference and theme selection: per checkout, never committed
 config.ini
 theme.ini
+argspec-cache.json
 readerbox-config.yaml
 opencode.default
 venv_info.txt

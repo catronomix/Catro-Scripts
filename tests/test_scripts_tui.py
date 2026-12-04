@@ -566,7 +566,7 @@ class LauncherViewTest(unittest.TestCase):
 		records = ({"id": "newfile", "name": "NEWFILE", "size": 0,
 					"description": ""},)
 		item = self.views.build_items(records, {})[0]
-		specs = item["args"]
+		specs = self.views._item_args(item)
 		self.assertEqual([spec["name"] for spec in specs],
 						 ["-d/--dirs", "-sd/--subdir", "-f/--files"])
 		self.assertEqual([spec["flag"] for spec in specs],
@@ -579,8 +579,8 @@ class LauncherViewTest(unittest.TestCase):
 		"""#80: store_true flags are boolean, value flags carry a hint."""
 		records = ({"id": "count", "name": "COUNT", "size": 0,
 					"description": ""},)
-		specs = {spec["dest"]: spec for spec in
-				 self.views.build_items(records, {})[0]["args"]}
+		item = self.views.build_items(records, {})[0]
+		specs = {spec["dest"]: spec for spec in self.views._item_args(item)}
 		self.assertTrue(specs["raw"]["boolean"])
 		self.assertTrue(specs["all"]["boolean"])
 		self.assertFalse(specs["dirs"]["boolean"])
@@ -599,6 +599,23 @@ class LauncherViewTest(unittest.TestCase):
 		screen = self.Screen()
 		self.views.draw(screen, state, self.cap())
 		self.assertIn("[dirs...]", screen.getvalue())
+
+	def test_empty_field_greys_its_default_and_never_emits_it(self):
+		"""#82: a default is visible in the field but absent from the argv."""
+		spec = {"name": "-d/--dirs", "flag": "-d", "dest": "dirs",
+				"boolean": False, "hint": "dirs", "multi": True, "default": "."}
+		state = self.state()
+		state["items"].insert(0, {
+			"kind": "script", "id": "tool", "label": "TOOL", "description": "",
+			"path": "", "doc": "", "usage": [], "args": [spec]})
+		state["focus"] = 0
+		self.views.handle(state, "enter")
+		screen = self.Screen()
+		self.views.draw(screen, state, self.cap())
+		self.assertIn("[dirs=.]", screen.getvalue())
+		rows = state["args"]["rows"]
+		rows[0]["check"].toggle()
+		self.assertEqual(self.views._args_argv(state["args"]), ["-d"])
 
 	def test_typing_checks_and_edits_then_up_leaves_the_field(self):
 		"""#80: typing on a row enables it and edits; up/down leave the field."""
