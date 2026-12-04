@@ -204,7 +204,8 @@ class ThemedOutputTest(unittest.TestCase):
 
 	# Program plumbing, not a command page: no user-facing output of its own.
 	PROGRAM_INTERNALS = ("program/__init__.py", "program/dispatch.py",
-						 "program/tui_state.py", "program/__main__.py")
+						 "program/tui_state.py", "program/__main__.py",
+						 "program/stream.py", "program/stream_options.py")
 
 	# Full-screen engines: they own the whole screen (curses, the alternate
 	# screen or the plugin canvas) and paint their frame from the palette, so

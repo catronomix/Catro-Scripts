@@ -1,0 +1,225 @@
+# Embedded-terminal pane controller: pump thread, queue, kill tree
+"""
+			STREAM SESSION
+			==============
+Stage B of the embedded-terminal work: one child on a pty, its bytes pumped on
+a background thread into a queue, and the queue drained by the draw thread into
+`tui.vtscreen.VTScreen`. The pane never blocks on the child: `feed()` only takes
+what is already queued, and even tearing a session down happens on a short-lived
+thread because `conpty.close()` can block about two seconds while it escalates.
+
+Status is a string, so the pane can render it and the stage-C error surface can
+offer the exit-to-shell button:
+
+	idle        nothing started yet
+	running     child alive, pump thread reading
+	exited      child ended on its own
+	killed      a local kill chord asked for the tree to die
+	start-failed  `conpty.spawn` raised `TransportError`, or the child ended
+	              without writing a byte (a POSIX missing command exits 127 with
+	              no output); `error` carries the message to show
+
+Empty reads are not EOF on their own: pywinpty returns `""` for an internal
+ignore marker while the child is still alive, so the pump loop only ends when
+`alive()` is false. Queued bytes are always drained first.
+
+`kill_tree()` is the approved taskkill path on Windows: `taskkill /PID <pid> /T`
+first, then `/F` after the grace expires; POSIX goes through `conpty.close()`,
+which already escalates SIGTERM to SIGKILL and reaps. The whole escalation runs
+on a daemon thread so a kill chord never freezes the frame.
+
+Usage:
+	from program.stream import Session
+	session = Session()
+	if not session.start(["catro-scripts", "help"], 80, 24):
+		...  # session.error
+	session.feed()          # each frame, then session.screen.blit(canvas, ...)
+"""
+
+import os
+import queue
+import subprocess
+import threading
+import time
+
+from tui import conpty, vtscreen
+
+IDLE = "idle"
+RUNNING = "running"
+EXITED = "exited"
+KILLED = "killed"
+START_FAILED = "start-failed"
+
+_PUMP_PAUSE = 0.01   # idle wait between reads; the read itself blocks on Windows
+_GRACE = 1.0         # seconds taskkill gets before /F, and close() its join
+_CLOSE_TIMEOUT = 3.0
+
+
+class Session:
+	"""One embedded child: start, pump, feed, write, resize, kill, close."""
+
+	def __init__(self, scrollback=2000, spawn=None, runner=None, grace=_GRACE):
+		self._spawn = spawn or conpty.spawn
+		self._runner = runner or subprocess.run
+		self._scrollback = scrollback
+		self._grace = grace
+		self._term = None
+		self._queue = queue.Queue()
+		self._thread = None
+		self._closer = None
+		self.screen = None
+		self.status = IDLE
+		self.error = None
+
+	def start(self, argv, columns=80, lines=24, cwd=None, env=None):
+		"""Spawn the child and begin pumping; False when the start failed."""
+		if self.status == RUNNING:
+			raise RuntimeError("session already running")
+		try:
+			term = self._spawn(argv, columns=columns, lines=lines,
+							   cwd=cwd, env=env)
+		except conpty.TransportError as error:
+			self.status = START_FAILED
+			self.error = str(error)
+			return False
+		self._term = term
+		self.screen = vtscreen.VTScreen(columns, lines, scrollback=self._scrollback)
+		self.status = RUNNING
+		self._thread = threading.Thread(target=self._pump, name="stream-pump",
+										daemon=True)
+		self._thread.start()
+		return True
+
+	@property
+	def alive(self):
+		return self.status == RUNNING
+
+	def poll(self):
+		"""Next queued chunk, or None when the child has not written more."""
+		try:
+			return self._queue.get_nowait()
+		except queue.Empty:
+			return None
+
+	def feed(self):
+		"""Drain the queue into the screen; return how many bytes were consumed."""
+		total = 0
+		while True:
+			chunk = self.poll()
+			if chunk is None:
+				return total
+			if self.screen is not None:
+				self.screen.feed(chunk)
+			total += len(chunk)
+
+	def write(self, data):
+		"""Forward bytes to the child; False when it is not running."""
+		if self.status != RUNNING or self._term is None:
+			return False
+		self._term.write(data)
+		return True
+
+	def resize(self, columns, lines):
+		"""Resize the screen and the child's pty together."""
+		if self.screen is not None:
+			self.screen.resize(columns, lines)
+		if self.status != RUNNING or self._term is None:
+			return False
+		self._term.resize(columns, lines)
+		return True
+
+	def kill_tree(self, wait=False):
+		"""Kill the child and its children, off the calling thread by default."""
+		if self.status != RUNNING:
+			return
+		self.status = KILLED
+		killer = threading.Thread(target=self._kill, name="stream-kill", daemon=True)
+		killer.start()
+		if wait:
+			killer.join(self._grace + _CLOSE_TIMEOUT)
+
+	def close(self, blocking=False):
+		"""Close (and reap) the transport; non-blocking unless asked."""
+		if self._term is None:
+			return
+		if self.status == RUNNING:
+			self.status = KILLED
+		self._closer = threading.Thread(target=self._close_transport,
+									   name="stream-close", daemon=True)
+		if blocking:
+			self._close_transport()
+		else:
+			self._closer.start()
+
+	def wait_closed(self, timeout=_CLOSE_TIMEOUT):
+		"""Join the pump and closer threads; False if either outlives `timeout`."""
+		for thread in (self._thread, self._closer):
+			if thread is not None and thread.is_alive():
+				thread.join(timeout)
+				if thread.is_alive():
+					return False
+		return True
+
+	def _pump(self):
+		term = self._term
+		received = 0
+		try:
+			while True:
+				chunk = term.pump()
+				if chunk:
+					received += len(chunk)
+					self._queue.put(chunk)
+					continue
+				if not term.alive():
+					break
+				time.sleep(_PUMP_PAUSE)
+		except Exception as error:  # the reader boundary must not strand status
+			if self.status == RUNNING:
+				self.status = EXITED
+				self.error = str(error)
+			return
+		if self.status == RUNNING and received == 0:
+			self.status = START_FAILED
+			self.error = "the command exited without producing output"
+		elif self.status == RUNNING:
+			self.status = EXITED
+
+	def _kill(self):
+		term = self._term
+		pid = getattr(term, "pid", None)
+		if os.name == "nt" and pid is not None:
+			self._taskkill(pid)
+			if self._survives(term):
+				self._taskkill(pid, force=True)
+				self._survives(term)
+			self._close_transport()
+			return
+		self._close_transport(force=False)
+
+	def _taskkill(self, pid, force=False):
+		command = ["taskkill", "/PID", str(pid), "/T"]
+		if force:
+			command.append("/F")
+		try:
+			self._runner(command, stdout=subprocess.DEVNULL,
+						 stderr=subprocess.DEVNULL, check=False)
+		except OSError:
+			pass
+
+	def _survives(self, term):
+		"""Wait up to the grace for the child to die; True when it still lives."""
+		deadline = time.monotonic() + self._grace
+		while time.monotonic() < deadline:
+			if not term.alive():
+				return False
+			time.sleep(min(_PUMP_PAUSE, max(0.0, deadline - time.monotonic())))
+		return True
+
+	def _close_transport(self, force=True):
+		term, self._term = self._term, None
+		if term is None:
+			return
+		try:
+			term.close(force=force)
+		except Exception:
+			pass
