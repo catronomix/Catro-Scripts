@@ -4,21 +4,12 @@
 			==============
 The canvas frame: background, masthead (the title band carries the CWD), the
 three framed left sections with their scroll windows, the right pane for every
-mode, the condensed footer and the cell-by-cell blit that honours styled runs.
+mode, and the cell-by-cell blit that honours styled runs.
 
-The footer is a condensed summary because it shares the last row with the
-panes; the full key map is this module's contract:
-
-	UP/DOWN		move through the active pane
-	ENTER/SPACE	open a script's args screen, run an action, or press a control
-	RIGHT		move into the right pane
-	LEFT		back out of the right pane (never quits)
-	H		toggle the help page for the focused item
-	E		edit the backing file in micro/nano/vim (or [tui] editor)
-	ESC		back out of a pane, or leave the launcher (forwarded to a child)
-	Q		leave the launcher (except while a text field is editing)
-	TAB		switch panes
-	UP/DOWN/PgUp/PgDn/HOME/END  scroll the embedded pane after a child exits
+Every frame's last row is painted by `tui.bottomline.paint()` from the state
+`_bottom_context()` derives, so the contextual help (menu left/right, args,
+args editing, options, history, help, running console and its exit line) lives
+in one seam. `tui.bottomline`'s docstring is the full key map.
 """
 
 import os
@@ -30,15 +21,12 @@ from program.tui_args import _args_rows_body
 from program.tui_browse import _browse_rows, _history_rows, _help_rows, _row
 from program.tui_options import _options_rows_body
 from program.tui_state import _ensure
-from program import tui_stream
+from program import stream, tui_stream
 
 LEFT_MAX = 28
 LEFT_MIN = 20
 MIN_WIDTH = 52
 MIN_HEIGHT = 14
-# One condensed line that still fits the launcher's minimum width; the full
-# key map lives in this module's docstring.
-FOOTER = "ARROWS move  ENTER open  H help  TAB pane  ESC quit"
 
 _ANSI = re.compile("(\x1b\\[[0-9;]*m)")
 
@@ -221,6 +209,27 @@ def _background(canvas, cap):
 	canvas.fill(tui.palette.prefix(fg="fg", bg="bg", cap=cap) or None)
 
 
+def _bottom_context(state):
+	"""The bottom-line context this state names, with the exit status if any."""
+	if state.get("mode") == "stream":
+		session = (state.get("stream") or {}).get("session")
+		if session is not None:
+			if session.status == stream.START_FAILED:
+				return "stream_failed", None
+			if getattr(session, "alive", False):
+				return "stream", None
+			return "stream_exited", session.status
+	if state.get("help"):
+		return "help", None
+	mode = state.get("mode", "browse")
+	if mode == "args":
+		panel = state.get("args") or {}
+		return ("args_edit" if panel.get("editing") else "args"), None
+	if mode in ("options", "history"):
+		return mode, None
+	return ("right" if state.get("pane") == "right" else "left"), None
+
+
 def draw(screen, state, cap):
 	"""Paint one frame on `screen`; the grid is sized from the real terminal."""
 	width = max(1, screen.size()[0])
@@ -263,8 +272,8 @@ def draw(screen, state, cap):
 	_paint_left(canvas, state, left_width, body_y, body_height, cap)
 	_paint_right(canvas, state, left_width + 1, body_y, right_width,
 				 body_height, cap)
-	footer = tui.fill(FOOTER, width, bg="header-bg", fg="header-fg", cap=cap)
-	_blit(canvas, 0, height - 1, footer, width)
+	context, status = _bottom_context(state)
+	tui.bottomline.paint(canvas, context, width, cap, status=status)
 	canvas.render(full=not streaming)
 
 

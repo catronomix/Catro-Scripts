@@ -130,13 +130,14 @@ class FocusedTitleTest(unittest.TestCase):
 
 
 class FooterTest(unittest.TestCase):
-	"""#127: the footer is condensed and the full map stays documented."""
+	"""#127/#134: the condensed line comes from the one bottom-line seam."""
 
 	def test_footer_fits_the_minimum_width(self):
-		self.assertLessEqual(len(tui_paint.FOOTER), tui_paint.MIN_WIDTH)
+		self.assertLessEqual(len(tui.bottomline.help_text("left")),
+							 tui_paint.MIN_WIDTH)
 
-	def test_full_key_map_lives_in_the_docstring(self):
-		doc = tui_paint.__doc__ or ""
+	def test_full_key_map_lives_in_the_seam_docstring(self):
+		doc = tui.bottomline.__doc__ or ""
 		for token in ("PgUp/PgDn", "ENTER/SPACE", "TAB"):
 			self.assertIn(token, doc)
 

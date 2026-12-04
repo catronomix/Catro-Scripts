@@ -70,7 +70,7 @@ from program.tui_options import (LOOKS, _cycle_text, _options_key,
 from program.tui_stream import (FRAME_PAUSE as _FRAME_PAUSE,
 								_scroll as _stream_scroll, _stream_key,
 								_stream_mouse, _stream_run)
-from program.tui_paint import (FOOTER, LEFT_MAX, LEFT_MIN, MIN_HEIGHT,
+from program.tui_paint import (LEFT_MAX, LEFT_MIN, MIN_HEIGHT,
 							   MIN_WIDTH, _ANSI, _background, _blit, _entries,
 							   _left_sections, _paint_left, _paint_panel,
 							   _paint_right, _section_heights, _section_rows,
