@@ -223,9 +223,6 @@ def _history_rows(state, width, cap):
 		rows.append(_row(label, max(1, width - 6),
 						 focused=index == state.get("history_focus", 0),
 						 cap=cap))
-	rows.append("")
-	rows.append(tui.status("info", "ENTER runs, ESC returns.",
-						   width=width - 6, bg="bg-inside", cap=cap))
 	return rows
 
 

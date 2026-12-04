@@ -13,13 +13,15 @@ Input is char-forward by default: `_stream_key()` encodes one token through
 while the session is live. The two local kill chords (`pause`, `ctrl-q`) are
 checked first and never forwarded - they kill the child tree immediately. A
 plain Pause is the chord too because a Windows terminal cannot report Ctrl on
-that scan code; the pane help line says so.
+that scan code; `tui.bottomline` carries the running hint.
 
 When the child ends (exit or kill) the pane keeps the screen for review:
 UP/DOWN, PgUp/PgDn, Home and End scroll the `VTScreen` history; ENTER, SPACE,
-ESC, LEFT or Q returns to the launcher. A start failure is owned here too: the
-pane paints the transport error and a "Run in shell" button, and pressing it
-returns the `shell-run` choice so the launcher exits and runs the command in
+ESC, LEFT or Q returns to the launcher. The pane paints no hint row of its
+own: both the running hint and the exit line come from `tui.bottomline`, so the
+child's grid gets the whole panel interior. A start failure is owned here too:
+the pane paints the transport error and a "Run in shell" button, and pressing
+it returns the `shell-run` choice so the launcher exits and runs the command in
 the shell directly.
 
 Mouse input follows the pane border: a press, wheel notch or motion inside the
@@ -57,8 +59,8 @@ def _item_for(state, kind, name):
 
 
 def _child_size(width, height):
-	"""The child's pty size: the panel interior minus its one help line."""
-	return max(1, width - 2), max(1, height - 3)
+	"""The child's pty size: the panel interior between its two rules."""
+	return max(1, width - 2), max(1, height - 2)
 
 
 def _initial_size(state):
@@ -203,7 +205,7 @@ def _ensure_size(session, info, columns, lines):
 
 
 def paint(canvas, state, x, y, width, height, cap, blit):
-	"""Paint the streaming pane: frame, live grid, help line or error button."""
+	"""Paint the streaming pane: frame, live grid, or the start-failure button."""
 	info = state["stream"]
 	session = info["session"]
 	info["origin"] = (x, y)
@@ -237,7 +239,6 @@ def paint(canvas, state, x, y, width, height, cap, blit):
 							offset=offset, level=cap.level)
 		if offset == last:
 			_draw_cursor(canvas, session, x + 1, y + 1, width - 2, page, cap)
-	_help_line(canvas, session, x + 1, y + 1 + page, width - 2, cap, blit)
 
 
 def _draw_cursor(canvas, session, x, y, width, height, cap):
@@ -248,20 +249,6 @@ def _draw_cursor(canvas, session, x, y, width, height, cap):
 	cell = session.screen.screen.buffer[cursor[1]][cursor[0]].data or " "
 	canvas.draw_char(x + cursor[0], y + cursor[1], cell,
 					 tui.palette.prefix(reverse=True, cap=cap))
-
-
-def _help_line(canvas, session, x, y, width, cap, blit):
-	"""The pane's key hint: kill chords while live, scroll keys in review."""
-	if session.alive:
-		text = ("Keys go to the child. PAUSE or Ctrl-Q kills it "
-				"(a plain Pause kills too).")
-	elif session.status == stream.START_FAILED:
-		return
-	else:
-		text = ("{}: UP/DOWN PgUp/PgDn Home/End scroll, ENTER or ESC "
-				"returns.".format(session.status.upper()))
-	blit(canvas, x, y, tui.status("info", text, width=width, bg="bg-inside",
-								  cap=cap), width)
 
 
 def _paint_failure(canvas, session, x, y, width, rows, cap, blit):

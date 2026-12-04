@@ -186,10 +186,6 @@ def _options_rows_body(state, width, cap):
 							focused and position == control["selected"]))
 			indent += button.width + 2
 		add(control, marker, widgets, focused)
-	rows.append({"line": tui.status(
-		"info", "Close saves   Revert restores   LEFT leaves",
-		width=width - 6, bg="bg-inside", cap=cap), "widgets": [],
-		"focused": False, "control": None})
 	rows.append({"line": "", "widgets": [], "focused": False,
 				 "control": None})
 	if state.get("saved") is False:

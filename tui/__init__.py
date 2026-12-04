@@ -17,6 +17,7 @@ Layout:
 	chrome    masthead, panel, rule, field, status, fill, menu, button, scrollbar
 	chrome_controls  the styled button label and the scrollbar column
 	chrome_panels  the framed panel and the masthead/panel band painters
+	bottomline  one contextual help line for every pane and state
 	color_math  hex/RGB/HSV conversions, WCAG helpers, grid cell scale
 	colorpicker  hex/RGB/HSV conversions (re-exported) and the colour picker popup
 	colorpicker_panel  the picker's solid preview block beside the grid
@@ -50,7 +51,7 @@ Usage:
 	from tui import caps, palette, table
 """
 
-from . import canvas, caps, chrome, chrome_controls, chrome_panels, color_levels, color_math, colorpicker, colorpicker_panel, config, hyperlink, keys, loop, mouse, output, overwrite, palette, pager, progress, prompts, screen, sgr, table, table_glyphs, text, vtinput, widgetkit, widgets
+from . import bottomline, canvas, caps, chrome, chrome_controls, chrome_panels, color_levels, color_math, colorpicker, colorpicker_panel, config, hyperlink, keys, loop, mouse, output, overwrite, palette, pager, progress, prompts, screen, sgr, table, table_glyphs, text, vtinput, widgetkit, widgets
 from .caps import Capabilities, detect, init_ansi, require_tty
 from .chrome import (button, field, fill, header, menu, panel, rule, scrollbar,
 					 status, status_panel)
@@ -72,7 +73,7 @@ from .widgets import (Button, CheckField, Clip, ListBox, Panel,
 					  focus_prefix, resize_notice, small_terminal)
 
 __all__ = [
-	"canvas", "caps", "chrome", "chrome_controls", "chrome_panels",
+	"bottomline", "canvas", "caps", "chrome", "chrome_controls", "chrome_panels",
 	"color_levels", "color_math", "colorpicker", "config", "keys", "loop",
 	"hyperlink", "mouse", "output", "overwrite", "palette", "pager", "progress",
 	"prompts", "screen", "table", "table_glyphs", "text", "vtinput",

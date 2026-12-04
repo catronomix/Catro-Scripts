@@ -179,7 +179,7 @@ class StreamRunTests(unittest.TestCase):
 		self.assertEqual(state["mode"], "stream")
 		self.assertEqual(state["pane"], "right")
 		self.assertIs(state["stream"]["session"], session)
-		self.assertEqual(session.sizes[0], (58, 17))
+		self.assertEqual(session.sizes[0], (58, 18))
 
 	def test_a_disabled_toggle_keeps_the_shell_run_path(self):
 		config.set("tui", "inline_terminal", "0")
@@ -271,9 +271,9 @@ class StreamKeyTests(unittest.TestCase):
 	def test_paint_feeds_and_propagates_pane_resizes(self):
 		self.session.chunks.append(b"hello")
 		_draw(self.state)
-		self.assertEqual(self.session.sizes[-1], (66, 21))
+		self.assertEqual(self.session.sizes[-1], (66, 22))
 		_draw(self.state)
-		self.assertEqual(self.session.sizes[-1], (66, 21))
+		self.assertEqual(self.session.sizes[-1], (66, 22))
 		self.assertEqual(len(self.session.sizes), 2)
 
 
