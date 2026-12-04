@@ -5,6 +5,7 @@ reader from #80, and a source with no literal `add_argument` gets nothing."""
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -134,13 +135,69 @@ class FallbackTest(unittest.TestCase):
 		self.assertTrue(specs[0]["boolean"])
 
 	def test_unresolvable_build_parser_falls_back_without_raising(self):
-		folder = tempfile.mkdtemp()
-		path = Path(folder) / "broken.py"
-		path.write_text("def build_parser():\n\traise RuntimeError('boom')\n",
-						encoding="utf-8")
-		self.assertIsNone(argspec.runtime_spec(str(path)))
-		self.assertEqual(argspec.describe(str(path)), [])
+		# The probe must live inside the checkout, or `_module_name` returns
+		# None before the child ever imports it and the raise is never reached.
+		fd, name = tempfile.mkstemp(dir=REPO_ROOT, suffix=".py")
+		os.close(fd)
+		path = Path(name)
+		try:
+			path.write_text(
+				"def build_parser():\n\traise RuntimeError('boom')\n",
+				encoding="utf-8")
+			self.assertIsNotNone(argspec._module_name(str(path)))
+			self.assertIsNone(argspec.runtime_spec(str(path)))
+			self.assertEqual(argspec.describe(str(path)), [])
+		finally:
+			path.unlink()
 
 	def test_missing_script_describes_as_empty(self):
 		self.assertEqual(argspec.describe(os.path.join(REPO_ROOT, "nope.py")),
 						 [])
+
+
+class DiskCacheTest(unittest.TestCase):
+	"""The file cache round-trips and invalidates on stat/format drift."""
+
+	def setUp(self):
+		self.folder = tempfile.mkdtemp()
+		self.path = Path(self.folder) / argspec.CACHE_FILE
+		self.patch = mock.patch.object(argspec, "_cache_path",
+									   return_value=self.path)
+		self.patch.start()
+		argspec._MEMORY.clear()
+		argspec._DISK = None
+
+	def tearDown(self):
+		self.patch.stop()
+		argspec._MEMORY.clear()
+		argspec._DISK = None
+		shutil.rmtree(self.folder, ignore_errors=True)
+
+	def test_second_resolution_reads_the_disk_cache(self):
+		path = script_path("count")
+		first = argspec.runtime_spec(path)
+		self.assertIsNotNone(first)
+		self.assertTrue(self.path.exists())
+		argspec._MEMORY.clear()
+		argspec._DISK = None
+		with mock.patch.object(argspec, "_run",
+							   side_effect=AssertionError("spawned")):
+			self.assertEqual(argspec.runtime_spec(path), first)
+
+	def test_stale_stat_or_format_invalidates_the_entry(self):
+		path = script_path("count")
+		self.assertIsNotNone(argspec.runtime_spec(path))
+		real = os.path.realpath(path)
+		fresh = {"spec_version": argspec.SPEC_VERSION, "script": "fresh",
+				 "options": [], "positionals": []}
+		for drift in ({"mtime_ns": -1}, {"size": -1},
+					  {"format": argspec.CACHE_VERSION + 1}):
+			cached = dict(argspec._DISK[real])
+			cached.update(drift)
+			argspec._DISK[real] = cached
+			argspec._MEMORY.clear()
+			with mock.patch.object(argspec, "_run", return_value=fresh):
+				self.assertIs(argspec.runtime_spec(path), fresh)
+			saved = argspec._DISK[real]
+			self.assertEqual(saved["format"], argspec.CACHE_VERSION)
+			self.assertEqual(saved["spec"], fresh)
