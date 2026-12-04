@@ -206,12 +206,18 @@ def _options_rows_body(state, width, cap):
 
 
 def _cycle_text(widget, token):
-	"""Feed one token to a TextField, beginning the edit on the first key."""
+	"""Feed one token to a TextField, beginning the edit on the first key.
+
+	Returns the field's editing state so the pane can track the open draft:
+	the first printable key opens the field (starting the blink and making
+	ESC cancel), while a key that cannot edit leaves it closed.
+	"""
 	if not widget.editing and len(token) == 1 and token.isprintable():
 		widget.begin()
 		widget.value = ""
 		widget.cursor = 0
-	return widget.key(token)
+	widget.key(token)
+	return widget.editing
 
 
 def _options_key(state, key):
@@ -222,14 +228,17 @@ def _options_key(state, key):
 		row = rows[options["focus"]]
 		widget = row["limit"] if row["kind"] == "history" else row["widget"]
 		if key in ("tab", "shift-tab", "up", "down"):
-			# TAB/UP/DOWN leave the field (validating the draft) and then move
-			# the pane's focus, so a value field never traps the keyboard.
-			widget.commit()
+			# TAB/UP/DOWN leave the field once the draft commits; an invalid
+			# one keeps the field open (with its error) instead of trapping a
+			# half-open editor behind a moved focus.
+			if not widget.commit():
+				return None
 			options["editing"] = False
 		else:
 			widget.key(key)
-			if key in ("enter", "esc"):
-				options["editing"] = False
+			# ESC cancels the draft in place (it does not close the pane) and
+			# a rejected Enter stays in the field; typing keeps it open.
+			options["editing"] = widget.editing
 			return None
 	if key == "esc":
 		# Closing the pane always saves; there is no Cancel.
@@ -275,6 +284,7 @@ def _options_key(state, key):
 			options["editing"] = True
 			return None
 		_cycle_text(row["widget"], key)
+		options["editing"] = row["widget"].editing
 		return None
 	if kind == "history":
 		if key == "right":
@@ -289,6 +299,7 @@ def _options_key(state, key):
 			options["editing"] = True
 		else:
 			_cycle_text(row["limit"], key)
+			options["editing"] = row["limit"].editing
 		return None
 	if key == "right":
 		row["selected"] = (row["selected"] + 1) % len(row["buttons"])

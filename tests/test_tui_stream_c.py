@@ -34,6 +34,7 @@ import tui  # noqa: E402
 from program import stream, tui_options, tui_paint, tui_stream, views_tui  # noqa: E402
 from tui import config, vtscreen, vtinput  # noqa: E402
 from tui.canvas import Canvas  # noqa: E402
+from program.tui_state import HISTORY_LIMIT  # noqa: E402
 
 
 class RecordedSession:
@@ -453,6 +454,70 @@ class ScrollbackMountTests(unittest.TestCase):
 		tui_options._options_key(state, "esc")
 		self.assertEqual(config.get("tui", "print_history"), "1")
 		self.assertEqual(state["pane"], "left")
+
+
+class OptionsEditingTests(unittest.TestCase):
+	"""Draft handling in the options pane's value fields (#123, #124)."""
+
+	def setUp(self):
+		self.folder = tempfile.TemporaryDirectory()
+		self.addCleanup(self.folder.cleanup)
+		self.previous = config.CONFIG_FILE
+		config.CONFIG_FILE = Path(self.folder.name) / "config.ini"
+		self.addCleanup(setattr, config, "CONFIG_FILE", self.previous)
+
+	def _history_row(self, state):
+		options = state["options"]
+		row = [entry for entry in options["rows"]
+			   if entry["kind"] == "history"][0]
+		options["focus"] = options["rows"].index(row)
+		row["selected"] = 1
+		return row
+
+	def _state(self):
+		state = {"options": None, "saved": None, "pane": "right",
+				 "mode": "options", "right_width": 60, "cap": _cap()}
+		tui_options._options_rows(state, 60, _cap())
+		return state
+
+	def test_type_to_edit_opens_the_limit_field_so_esc_cancels_the_draft(self):
+		state = self._state()
+		row = self._history_row(state)
+		limit = row["limit"]
+		tui_options._options_key(state, "x")
+		# Typing opened the field: the pane tracks the draft and blinks.
+		self.assertTrue(state["options"]["editing"])
+		self.assertTrue(limit.editing)
+		tui_options._options_key(state, "esc")
+		# ESC cancelled the draft in place; it did not save it or close.
+		self.assertFalse(state["options"]["editing"])
+		self.assertEqual(limit.value, str(HISTORY_LIMIT))
+		self.assertEqual(state["pane"], "right")
+		# A second ESC is the close, persisting the restored valid value.
+		tui_options._options_key(state, "esc")
+		self.assertEqual(config.get("tui", "history_limit"),
+						 str(HISTORY_LIMIT))
+		self.assertEqual(state["pane"], "left")
+
+	def test_tab_on_an_invalid_draft_keeps_the_field_and_focus(self):
+		state = self._state()
+		row = self._history_row(state)
+		limit = row["limit"]
+		focus = state["options"]["focus"]
+		tui_options._options_key(state, "enter")
+		tui_options._options_key(state, "x")
+		self.assertTrue(state["options"]["editing"])
+		tui_options._options_key(state, "tab")
+		# The rejected draft kept the field open and the focus put.
+		self.assertTrue(state["options"]["editing"])
+		self.assertEqual(state["options"]["focus"], focus)
+		self.assertIsNotNone(limit.error)
+		tui_options._options_key(state, "backspace")
+		tui_options._options_key(state, "tab")
+		# A committed draft releases the field and moves the focus.
+		self.assertFalse(state["options"]["editing"])
+		self.assertEqual(state["options"]["focus"],
+						 (focus + 1) % len(state["options"]["rows"]))
 
 
 if __name__ == "__main__":
