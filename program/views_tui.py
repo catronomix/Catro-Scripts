@@ -23,7 +23,10 @@ Keys:
 	Q		leave the launcher (except while a text field is editing)
 	TAB		switch panes
 	UP/DOWN/PgUp/PgDn/HOME/END  scroll the embedded pane after a child exits
-	MOUSE		hover shades a row, press selects/activates; the wheel only
+	MOUSE		hover shades a row; left press selects/activates (a script
+			with arguments opens its args screen, one without runs, the
+			same as ENTER); right press only selects, showing the short
+			help exactly like UP/DOWN and never running; the wheel only
 			scrolls the frame under the pointer and never moves the focus;
 			while a session streams, only a child that enabled mouse
 			reporting receives events inside its grid and the rest is
@@ -189,6 +192,19 @@ def _mouse(state, event):
 			if session is not None and not session.alive:
 				_stream_scroll(info, session,
 							   "down" if step > 0 else "up")
+		return None
+	if kind == "press-right":
+		# The right button is selection only: it moves the highlight and lets
+		# the right pane show that row's info, exactly like UP/DOWN. It never
+		# opens a screen, runs a row or activates a control.
+		if state.get("mode", "browse") == "browse" and not state.get("help") \
+				and x < state.get("left_width", 0):
+			owner = state.get("left_hits", {}).get(y)
+			if owner is not None:
+				state["focus"] = owner
+				state["pane"] = "left"
+				state["args"] = None
+				state["scroll_follow"] = {}
 		return None
 	if kind not in ("press", "double"):
 		return None

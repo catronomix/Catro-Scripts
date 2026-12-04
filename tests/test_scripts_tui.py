@@ -1020,6 +1020,69 @@ class LauncherViewTest(unittest.TestCase):
 		self.views.handle(state, "up")
 		self.assertEqual(state["help_scroll"], max(0, bottom - 1))
 
+	def _click(self, x, y, button=0):
+		"""The `mouse:...` token a real terminal produces for one press."""
+		event = tui.mouse.decode(
+			"\x1b[<{};{};{}M".format(button, x + 1, y + 1))
+		return tui.mouse.token(event)
+
+	def _row_y(self, state, owner):
+		"""The screen row of the left-column click target for `owner`."""
+		return next(y for y, hit in state["left_hits"].items() if hit == owner)
+
+	def test_right_click_selects_the_row_like_arrow_keys_and_never_opens(self):
+		state = self.state()
+		self.views.draw(self.Screen(), state, self.cap())
+		target = next(index for index, item in enumerate(state["items"])
+					  if item["kind"] == "script")
+		self.assertIsNone(self.views.handle(
+			state, self._click(2, self._row_y(state, target), button=2)))
+		self.assertEqual(state["focus"], target)
+		self.assertEqual(state["pane"], "left")
+		self.assertEqual(state["mode"], "browse")
+		clicked = self.Screen()
+		self.views.draw(clicked, state, self.cap())
+		arrowed = self.state()
+		arrowed["focus"] = target
+		expected = self.Screen()
+		self.views.draw(expected, arrowed, self.cap())
+		self.assertEqual(clicked.getvalue(), expected.getvalue(),
+						 "the right-click preview must match arrow selection")
+
+	def test_right_click_never_runs_an_action(self):
+		state = self.state()
+		self.views.draw(self.Screen(), state, self.cap())
+		target = next(index for index, item in enumerate(state["items"])
+					  if item["kind"] == "action")
+		result = self.views.handle(
+			state, self._click(2, self._row_y(state, target), button=2))
+		self.assertIsNone(result, "a right click must never start a run")
+		self.assertEqual(state["mode"], "browse")
+		self.assertEqual(state["pane"], "left")
+		self.assertEqual(state["focus"], target)
+
+	def test_left_click_still_opens_args_and_runs_actions(self):
+		state = self.state()
+		state["items"].insert(0, {
+			"kind": "script", "id": "tool", "label": "TOOL",
+			"description": "", "path": "", "doc": "", "usage": [],
+			"args": ["file"]})
+		state["focus"] = 0
+		self.views.draw(self.Screen(), state, self.cap())
+		self.assertIsNone(self.views.handle(
+			state, self._click(2, self._row_y(state, 0))))
+		self.assertEqual(state["mode"], "args")
+		self.assertEqual(state["pane"], "right")
+
+		state = self.state()
+		self.views.draw(self.Screen(), state, self.cap())
+		action = next(index for index, item in enumerate(state["items"])
+					  if item["kind"] == "action")
+		self.assertEqual(
+			self.views.handle(
+				state, self._click(2, self._row_y(state, action))),
+			("run", "action", "clear", []))
+
 
 class LauncherReloadTest(unittest.TestCase):
 	"""An edit can change actions.json, so the loop reloads it."""
