@@ -468,6 +468,28 @@ class LauncherViewTest(unittest.TestCase):
 		return tui.Capabilities(level="16", unicode=True, width=80,
 							   isatty=True, plain=False, reason="test")
 
+	def test_lists_scroll_inside_their_panels_while_navigate_stays_pinned(self):
+		state = self.state()
+		records = tuple(
+			{"id": "s{}".format(index), "name": "S{}".format(index),
+			 "size": 0, "description": "Script"}
+			for index in range(40))
+		actions = {"a{}".format(index): {"command": "echo",
+										 "description": "Action"}
+				   for index in range(12)}
+		state["items"] = self.views.build_items(records, actions)
+		cases = ((39, "> S39"), (51, "> a11"), (54, "> EXIT"))
+		for focus, label in cases:
+			state["focus"] = focus
+			for height in (24, 20, 14):
+				screen = self.Screen(80, height)
+				self.views.draw(screen, state, self.cap())
+				out = screen.getvalue()
+				self.assertIn(label, out, (focus, height))
+				self.assertIn("NAVIGATE", out, (focus, height))
+				self.assertIn("ACTIONS", out, (focus, height))
+				self.assertIn("SCRIPTS", out, (focus, height))
+
 	def test_movement_wraps_and_enter_opens_then_runs(self):
 		state = self.state()
 		self.views.handle(state, "up")

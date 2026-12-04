@@ -263,37 +263,99 @@ def _row(text, width, *, focused=False, cap=None):
 					bg="bg-inside-active" if focused else "bg-inside", cap=cap)
 
 
-def _left_lines(state, width, cap):
-	"""Full left column as (lines, line -> item index) with decorated panels."""
+def _section_rows(state, entries, width, cap):
+	"""One section's label rows and the item index each row belongs to."""
 	items = state["items"]
 	focus = state["focus"]
-	lines, owners = [], []
-	pane_active = state.get("pane", "left") == "left"
-	for title, entries in _entries(items):
-		body, body_owners = [], []
-		group_focus = False
-		for kind, value in entries:
-			if kind == "empty":
-				body.append(tui.style("   " + value, fg="fg-muted",
-									  bg="bg-inside", cap=cap))
-				body_owners.append(None)
-				continue
-			focused = value == focus
-			group_focus = group_focus or focused
-			body.append(_row(items[value]["label"], max(1, width - 6),
-							 focused=focused, cap=cap))
-			body_owners.append(value)
-		panel = tui.panel(title, body, width=width, cap=cap,
-						  active=pane_active and group_focus).splitlines()
-		lines.append(panel[0])
-		owners.append(None)
-		for line, owner in zip(panel[1:1 + len(body)], body_owners):
-			lines.append(line)
-			owners.append(owner)
-		if len(panel) > len(body) + 1:
-			lines.append(panel[-1])
+	body, owners = [], []
+	for kind, value in entries:
+		if kind == "empty":
+			body.append(tui.style("   " + value, fg="fg-muted",
+								  bg="bg-inside", cap=cap))
 			owners.append(None)
-	return lines, owners
+			continue
+		body.append(_row(items[value]["label"], max(1, width - 6),
+						 focused=value == focus, cap=cap))
+		owners.append(value)
+	return body, owners
+
+
+def _left_sections(state, width, cap):
+	"""The left column's three framed sections, top to bottom."""
+	pane_active = state.get("pane", "left") == "left"
+	sections = []
+	for title, entries in _entries(state["items"]):
+		body, owners = _section_rows(state, entries, width, cap)
+		current = any(owner is not None and owner == state["focus"]
+					  for owner in owners)
+		sections.append({"title": title, "body": body, "owners": owners,
+						 "current": current,
+						 "focused": pane_active and current})
+	return sections
+
+
+def _section_heights(sections, height):
+	"""Frame heights for the three sections, always summing to `height`.
+
+	NAVIGATE takes its whole frame at the bottom; SCRIPTS and ACTIONS share
+	the rest and scroll inside their own frames when a list outgrows its box.
+	Any spare rows grow the ACTIONS frame so NAVIGATE stays glued to the
+	bottom of the column. On a very short column the focused list keeps the
+	one interior row that still fits.
+	"""
+	needed = [len(section["body"]) + 2 for section in sections]
+	navigate = min(needed[2], max(2, height))
+	room = max(0, height - navigate)
+	# Each list gets half the room at most, so a short list never starves the
+	# other when both overflow; a list that needs less keeps only what it needs.
+	half = room // 2
+	scripts = min(needed[0], max(3, room - min(needed[1], half)))
+	actions = min(needed[1], max(3, room - scripts))
+	overflow = scripts + actions - room
+	if overflow > 0:
+		actions = max(0, actions - overflow)
+		scripts = max(0, room - actions)
+	if room < 6 and room >= 4 and sections[1]["current"]:
+		scripts = 2
+		actions = room - scripts
+	actions += room - scripts - actions
+	return [scripts, actions, navigate]
+
+
+def _paint_left(canvas, state, width, top, height, cap):
+	"""Paint the three sections, each scrolling its own list into view."""
+	sections = _left_sections(state, width, cap)
+	heights = _section_heights(sections, height)
+	positions, bottom = [], top + height
+	for frame in reversed(range(len(sections))):
+		bottom -= heights[frame]
+		positions.insert(0, bottom)
+	scrolls = state.setdefault("scroll", {})
+	state["left_hits"] = {}
+	for section, frame_height, y in zip(sections, heights, positions):
+		interior = max(0, frame_height - 2)
+		offset = scrolls.get(section["title"], 0)
+		focused = [row for row, owner in enumerate(section["owners"])
+				   if owner is not None and owner == state["focus"]]
+		if focused:
+			if focused[0] < offset:
+				offset = focused[0]
+			elif focused[0] >= offset + interior:
+				offset = focused[0] - interior + 1
+		offset = max(0, min(offset, max(0, len(section["body"]) - interior)))
+		scrolls[section["title"]] = offset
+		window = section["body"][offset:offset + interior]
+		window += [""] * (interior - len(window))
+		lines = tui.panel(section["title"], window, width=width, cap=cap,
+						  active=section["focused"]).splitlines()
+		if interior == 0:
+			# A frame with no interior rows is just its two rules.
+			lines = [lines[0], lines[-1]]
+		for row, line in enumerate(lines[:frame_height]):
+			_blit(canvas, 0, y + row, line, width)
+		for row, owner in enumerate(section["owners"][offset:offset + interior]):
+			if owner is not None:
+				state["left_hits"][y + 1 + row] = owner
 
 
 def _ink(text, cap, *, fg="fg", bold=False):
@@ -728,24 +790,7 @@ def draw(screen, state, cap):
 	state["right_width"] = right_width
 	state["cap"] = cap
 
-	lines, owners = _left_lines(state, left_width, cap)
-	positions = [row for row, owner in enumerate(owners)
-				 if owner == state["focus"]]
-	offset = state.get("offset", 0)
-	if positions:
-		if positions[0] < offset:
-			offset = positions[0]
-		elif positions[0] >= offset + body_height:
-			offset = positions[0] - body_height + 1
-	offset = max(0, min(offset, max(0, len(lines) - body_height)))
-	state["offset"] = offset
-	state["left_hits"] = {}
-	for row, line in enumerate(lines[offset:offset + body_height]):
-		_blit(canvas, 0, body_y + row, line, left_width)
-		owner = owners[offset + row] if offset + row < len(owners) else None
-		if owner is not None:
-			state["left_hits"][body_y + row] = owner
-
+	_paint_left(canvas, state, left_width, body_y, body_height, cap)
 	_paint_right(canvas, state, left_width + 1, body_y, right_width,
 				 body_height, cap)
 	footer = tui.fill(FOOTER, width, bg="header-bg", fg="header-fg", cap=cap)
@@ -807,7 +852,7 @@ def _ensure(state):
 	state.setdefault("history_focus", 0)
 	state.setdefault("args", None)
 	state.setdefault("options", None)
-	state.setdefault("offset", 0)
+	state.setdefault("scroll", {})
 	state.setdefault("left_hits", {})
 	state.setdefault("right_hits", {})
 	state.setdefault("right_widgets", [])
@@ -1226,7 +1271,6 @@ def fullscreen(records, actions, cap=None):
 	state = {
 		"items": build_items(records, actions),
 		"focus": 0,
-		"offset": 0,
 		"mode": "browse",
 		"pane": "left",
 		"history": history(),
