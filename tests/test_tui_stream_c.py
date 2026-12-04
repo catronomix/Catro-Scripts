@@ -342,6 +342,21 @@ class MousePaneTests(unittest.TestCase):
 		self.assertEqual(self.state["focus"], 0)
 		self.assertEqual(self.state["mode"], "stream")
 
+	def test_a_wheel_notch_after_exit_scrolls_the_finished_console(self):
+		# #137: review scrolling must survive the stream mode that stays on
+		# after the child exits.
+		self.session.chunks.append(
+			b"".join(b"line %d\r\n" % index for index in range(40)))
+		_draw(self.state)
+		self.session.status = stream.EXITED
+		info = self.state["stream"]
+		last = self.session.screen.total - info["page"]
+		self.assertGreater(last, 0)
+		self.assertIsNone(info["scroll"])
+		self.assertIsNone(views_tui.handle(self.state, "mouse:wheel-up:40:5"))
+		self.assertEqual(info["scroll"], last - 1)
+		self.assertEqual(self.state["mode"], "stream")
+
 	def test_enter_while_streaming_is_forwarded_and_starts_no_run(self):
 		self.assertIsNone(views_tui.handle(self.state, "enter"))
 		self.assertEqual(self.session.written, [b"\r"])
