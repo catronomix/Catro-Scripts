@@ -2,15 +2,21 @@
 """
 			DEPENDENCY INSTALLER
 			====================
-This script automatically scans all Python and .screensaver files in its
-directory, identifies required third-party libraries, and installs them
-via pip if they are missing. It fetches a public mapping from pipreqs to
-resolve import names to actual PyPI package names. Optionally, it can
-scan a different working directory using the `-workdir` command-line argument.
+This script scans the runtime packages under `scripts/` for third-party
+imports, resolves each one through a small reviewed import -> PyPI package
+map, and installs the missing ones via pip. Unknown imports are refused, never
+guessed: a local module, a relative import or a platform-only stdlib name can
+never become a pip target.
+
+Runtime dependencies only by default. `--include-dev` adds `tests/`, and
+`--workdir` scans a different tree.
 
 Usage:
 	python installdeps.py
 	python installdeps.py -workdir /path/to/your/project
+	python installdeps.py --list          # show targets, install nothing
+	python installdeps.py --dry-run       # resolve, report, install nothing
+	python installdeps.py --include-dev   # scan tests/ too
 """
 
 import os
@@ -18,23 +24,24 @@ import sys
 import ast
 import subprocess
 import importlib.util
-import json
 import argparse
-import urllib.request
 import warnings
 
 import tui
 
 from utils.paths import REPO_ROOT
 
-# URL for a community-maintained mapping (from pipreqs)
-MAPPING_URL = "https://raw.githubusercontent.com/bndr/pipreqs/master/pipreqs/mapping"
-
-# Manual mapping for common import name -> package name discrepancies
-MANUAL_MAPPING = {
+# Reviewed import name -> PyPI distribution. Only these names are installable;
+# anything else that is missing locally is reported and skipped, so a generic
+# local module (`screen`, `paths`, `table`, ...) can never pull an unrelated
+# project off PyPI.
+PACKAGE_MAP = {
 	"PIL": "Pillow",
-	"aspose.words": "aspose-words",
-	"aspose": "aspose-words",
+	"decord": "decord",
+	"piexif": "piexif",
+	"pydub": "pydub",
+	"rich": "rich",
+	"pyte": "pyte",
 	"cv2": "opencv-python",
 	"sklearn": "scikit-learn",
 	"yaml": "PyYAML",
@@ -42,13 +49,92 @@ MANUAL_MAPPING = {
 	"fitz": "PyMuPDF",
 	"wx": "wxPython",
 	"pgzero": "pgzero",
-	"pyte": "pyte",
 }
 
-# Automatically handle platform-specific dependencies (e.g., curses on Windows)
-if sys.platform.startswith("win"):
-	MANUAL_MAPPING["curses"] = "windows-curses"
-	MANUAL_MAPPING["winpty"] = "pywinpty"
+if os.name == "nt":
+	PACKAGE_MAP["curses"] = "windows-curses"
+	PACKAGE_MAP["winpty"] = "pywinpty"
+
+# Stdlib modules that exist on one platform only. An import found in a
+# conditional branch is not a missing dependency when the scan runs elsewhere.
+PLATFORM_MODULES = {
+	"fcntl": "posix",
+	"termios": "posix",
+	"pwd": "posix",
+	"grp": "posix",
+	"resource": "posix",
+	"tty": "posix",
+	"readline": "posix",
+	"msvcrt": "windows",
+	"winreg": "windows",
+	"winsound": "windows",
+}
+
+# Directories the scanner never descends into, even under an explicit workdir.
+EXCLUDED_DIRS = {"__pycache__", ".git", ".devteam", ".pytest_cache"}
+SCAN_EXTENSIONS = (".py", ".screensaver")
+
+
+class _ImportCollector(ast.NodeVisitor):
+	"""Collect absolute top-level imports, skipping the noise.
+
+	Relative imports (``node.level > 0``) are members of the scanned package,
+	not distributions. Imports guarded by ``if TYPE_CHECKING:`` never execute,
+	so they are not runtime dependencies.
+	"""
+
+	def __init__(self):
+		self.names = set()
+
+	def visit_Import(self, node):
+		for alias in node.names:
+			self.names.add(alias.name.split(".")[0])
+
+	def visit_ImportFrom(self, node):
+		if node.level:
+			return
+		if node.module:
+			self.names.add(node.module.split(".")[0])
+
+	def visit_If(self, node):
+		if _is_type_checking(node.test):
+			# The else branch runs at runtime; the body does not.
+			for statement in node.orelse:
+				self.visit(statement)
+			return
+		self.generic_visit(node)
+
+
+def _is_type_checking(test):
+	return (
+		(isinstance(test, ast.Name) and test.id == "TYPE_CHECKING")
+		or (isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING")
+	)
+
+
+def _platform():
+	return "windows" if os.name == "nt" else "posix"
+
+
+def is_platform_only(module_name):
+	"""True when a stdlib module belongs to a different platform."""
+	owner = PLATFORM_MODULES.get(module_name)
+	return owner is not None and owner != _platform()
+
+
+def _module_exists(directory, name):
+	return (
+		os.path.isfile(os.path.join(directory, name + ".py"))
+		or os.path.isdir(os.path.join(directory, name))
+	)
+
+
+def is_local_import(name, filepath):
+	"""True when the name resolves to a module or package in the checkout or
+	next to the scanned file, so it must never be handed to pip."""
+	if _module_exists(REPO_ROOT, name):
+		return True
+	return _module_exists(os.path.dirname(os.path.abspath(filepath)), name)
 
 
 def _status_rows(kind, text, cap):
@@ -85,23 +171,23 @@ def get_script_directory():
 	return REPO_ROOT
 
 
-def get_imports_from_file(filepath, log):
-	"""Parses a Python file to find all top-level imports."""
+def get_imports_from_file(filepath, log=None):
+	"""Parses a Python file to find its absolute top-level imports."""
+	if log is None:
+		def log(*_args):
+			pass
 	imports = set()
 	try:
-		with open(filepath, "r", encoding="utf-8") as f:
+		# utf-8-sig tolerates a BOM some checkout files carry.
+		with open(filepath, "r", encoding="utf-8-sig") as f:
 			content = f.read()
 		# Suppress SyntaxWarning for escape sequences in scanned files (e.g. \d)
 		with warnings.catch_warnings():
 			warnings.simplefilter("ignore", SyntaxWarning)
 			tree = ast.parse(content, filename=filepath)
-		for node in ast.walk(tree):
-			if isinstance(node, ast.Import):
-				for alias in node.names:
-					imports.add(alias.name.split(".")[0])
-			elif isinstance(node, ast.ImportFrom):
-				if node.module:
-					imports.add(node.module.split(".")[0])
+		collector = _ImportCollector()
+		collector.visit(tree)
+		imports = collector.names
 	except Exception as e:
 		log("error", f"Error parsing {filepath}: {e}")
 	return imports
@@ -127,46 +213,77 @@ def is_module_available(module_name):
 		return False
 
 
-def fetch_package_mapping(log):
-	"""Fetches the import-to-package mapping from a public source."""
-	log("info", "Fetching package name mappings...")
-	try:
-		req = urllib.request.Request(MAPPING_URL, headers={"User-Agent": "Mozilla/5.0"})
-		with urllib.request.urlopen(req, timeout=5) as response:
-			content = response.read().decode("utf-8")
-			mapping = {}
-			for line in content.splitlines():
-				if ":" in line:
-					imp, pkg = line.split(":", 1)
-					mapping[imp.strip()] = pkg.strip()
-			return mapping
-	except Exception as e:
-		log("warn",
-			f"Could not fetch online mapping ({e}). Falling back to manual mappings.")
-		return {}
+def classify_imports(import_names, filepath):
+	"""Split missing imports into (import, package) installs and unknown names.
+
+	Local modules, platform-only stdlib and already-available modules are
+	ignored. A missing name with no reviewed mapping is returned as unknown so
+	the caller can refuse it instead of guessing a PyPI project.
+	"""
+	installs = []
+	unknown = []
+	for name in sorted(import_names):
+		if (
+			is_local_import(name, filepath)
+			or is_platform_only(name)
+			or is_module_available(name)
+		):
+			continue
+		package = PACKAGE_MAP.get(name)
+		if package is None:
+			unknown.append(name)
+		else:
+			installs.append((name, package))
+	return installs, unknown
 
 
-def install_package(package_name, log):
+def _tail(text, limit=5):
+	lines = [line for line in (text or "").splitlines() if line.strip()]
+	return lines[-limit:]
+
+
+def install_package(package_name):
+	"""Installs one package, capturing pip output.
+
+	Returns ``(True, [])`` on success or ``(False, tail)`` with the last few
+	output lines, so a failure stays one summary line plus its tail inside the
+	panel instead of dumping raw pip noise.
 	"""
-	Attempts to install a package via pip.
-	Returns True on success, False on failure without raising unhandled exceptions.
-	"""
-	log("info", f"Installing '{package_name}'...")
 	try:
-		subprocess.run(
+		result = subprocess.run(
 			[sys.executable, "-m", "pip", "install", package_name],
 			check=True,
-			capture_output=False,
+			capture_output=True,
+			text=True,
 		)
-		return True
+		return True, []
 	except subprocess.CalledProcessError as e:
-		log("warn",
-			f"Failed to install '{package_name}' (exit code {e.returncode}). Moving to next dependency...")
-		return False
+		return False, _tail((e.output or "") + "\n" + (e.stderr or ""))
 	except Exception as e:
-		log("error",
-			f"Unexpected error installing '{package_name}': {e}. Continuing...")
-		return False
+		return False, [str(e)]
+
+
+def scan_paths(args):
+	"""Directories to scan: the runtime scripts by default, plus tests on
+	`--include-dev`, or exactly the requested `-workdir`."""
+	if args.workdir is not None:
+		if args.workdir == ".":
+			return [os.getcwd()]
+		return [os.path.abspath(args.workdir)]
+	paths = [os.path.join(REPO_ROOT, "scripts")]
+	if args.include_dev:
+		paths.append(os.path.join(REPO_ROOT, "tests"))
+	return paths
+
+
+def _iter_files(root):
+	if not os.path.isdir(root):
+		return
+	for folder, dirnames, filenames in os.walk(root):
+		dirnames[:] = [name for name in dirnames if name not in EXCLUDED_DIRS]
+		for filename in filenames:
+			if filename.lower().endswith(SCAN_EXTENSIONS):
+				yield os.path.join(folder, filename)
 
 
 def parse_arguments():
@@ -196,13 +313,32 @@ def parse_arguments():
 	parser.add_argument(
 		"-workdir",
 		type=str,
-		help="Specify a working directory to scan instead of the script's own directory.",
+		help="Specify a working directory to scan instead of the runtime scripts.",
 	)
 
 	parser.add_argument(
 		"--skip-scan",
 		action="store_true",
 		help="Skip directory file scanning when explicit packages are provided.",
+	)
+
+	parser.add_argument(
+		"--include-dev",
+		action="store_true",
+		help="Also scan tests/ for dev-only dependencies (e.g. pytest).",
+	)
+
+	parser.add_argument(
+		"--dry-run",
+		action="store_true",
+		help="Resolve and report targets, but do not install anything.",
+	)
+
+	parser.add_argument(
+		"--list",
+		dest="list_only",
+		action="store_true",
+		help="List the packages that would be installed and exit.",
 	)
 
 	# Use parse_known_args to ensure extra or unexpected arguments don't crash argument parsing
@@ -232,9 +368,6 @@ def main():
 		print(tui.panel("DEPENDENCY INSTALLER", rows, cap=cap))
 
 	args = parse_arguments()
-	if not ensure_pip(cap, log):
-		flush()
-		sys.exit(1)
 
 	# Combine positional and flag-based explicitly requested packages
 	explicit_packages = set()
@@ -249,71 +382,64 @@ def main():
 	should_scan = not (explicit_packages and args.skip_scan)
 
 	if should_scan:
-		if args.workdir is not None:
-			if args.workdir == ".":
-				target_dir = os.getcwd()
-			else:
-				target_dir = os.path.abspath(args.workdir)
-			log("info", f"Scanning directory: {target_dir}")
-		else:
-			target_dir = get_script_directory()
-			log("info", f"Scanning directory: {target_dir}")
-
 		current_name = os.path.basename(__file__)
-		valid_extensions = (".py", ".screensaver")
+		for target_dir in scan_paths(args):
+			if not os.path.isdir(target_dir):
+				log("warn", f"Directory '{target_dir}' does not exist.")
+				continue
+			log("info", f"Scanning directory: {target_dir}")
+			for file_path in _iter_files(target_dir):
+				if os.path.basename(file_path) != current_name:
+					scanned_imports.update(get_imports_from_file(file_path, log))
 
-		if os.path.exists(target_dir):
-			# The checkout keeps one package per script under scripts/<name>/,
-			# so the default scan walks the tree instead of one flat folder.
-			if target_dir == REPO_ROOT:
-				candidates = [
-					os.path.join(folder, filename)
-					for folder, _, filenames in os.walk(target_dir)
-					for filename in filenames
-				]
-			else:
-				candidates = [os.path.join(target_dir, filename)
-							  for filename in os.listdir(target_dir)]
-			for file_path in candidates:
-				filename = os.path.basename(file_path)
-				if (
-					filename.lower().endswith(valid_extensions)
-					and filename != current_name
-				):
-					file_imports = get_imports_from_file(file_path, log)
-					scanned_imports.update(file_imports)
-		else:
-			log("warn", f"Directory '{target_dir}' does not exist.")
+	# Resolve scanned imports against the reviewed map. Local modules and
+	# platform-gated stdlib drop out; unknown names are refused, never guessed.
+	installs, unknown = classify_imports(scanned_imports, __file__)
+	for name in unknown:
+		log("warn", f"Skipping unknown import '{name}' (no reviewed package).")
 
-	# Filter scanned imports to only those missing locally
-	missing_scanned = [
-		target for target in sorted(scanned_imports) if not is_module_available(target)
-	]
+	# Explicitly requested packages are always processed directly.
+	planned = []
+	seen = set()
+	for package in sorted(explicit_packages):
+		resolved = PACKAGE_MAP.get(package, package)
+		if resolved not in seen:
+			seen.add(resolved)
+			planned.append((package, resolved))
+	for name, package in installs:
+		if package not in seen:
+			seen.add(package)
+			planned.append((name, package))
 
-	# Explicitly requested packages are always processed directly
-	targets_to_process = sorted(explicit_packages) + missing_scanned
-
-	if not targets_to_process:
+	if not planned:
 		rows.append("No packages specified and all scanned dependencies are satisfied.")
 		flush()
 		return
 
-	# Resolve package mappings for missing modules
-	mapping = fetch_package_mapping(log)
-	mapping.update(MANUAL_MAPPING)
+	if args.list_only or args.dry_run:
+		for name, package in planned:
+			label = package if name == package else f"{package} (for '{name}')"
+			log("info", f"Would install {label}")
+		flush()
+		return
+
+	if not ensure_pip(cap, log):
+		flush()
+		sys.exit(1)
 
 	failed_packages = []
 	successful_packages = []
 
-	for target in targets_to_process:
-		# Map import name to PyPI package name if available
-		package_to_install = mapping.get(target, target)
-
-		success = install_package(package_to_install, log)
+	for name, package in planned:
+		log("info", f"Installing '{package}'...")
+		success, tail = install_package(package)
 		if success:
-			successful_packages.append(package_to_install)
+			successful_packages.append(package)
 		else:
-			failed_packages.append(package_to_install)
+			failed_packages.append(package)
+			log("warn", f"Failed to install '{package}'.")
+			for line in tail:
+				rows.append("    " + line)
 
 	rows.append("")
 	rows.append(tui.section("INSTALLATION SUMMARY", cap=cap))
