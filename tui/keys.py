@@ -25,8 +25,10 @@ A held key repeats into the input buffer faster than a frame renders, so a
 fullscreen loop that consumes one token per frame replays the backlog after
 release. `drain(read, first=None)` takes everything that is already pending
 without waiting and returns it through `coalesce()`, which keeps only the
-latest movement token per axis: a burst of `down` advances once, a single tap
-still arrives exactly. True drop-on-release is not available on either
+latest movement token per axis; `groups=` lets a caller mark its own repeatable
+keys (a pager's page-turn keys) the same way. A burst of `down` advances once, a
+single tap still arrives exactly, and a ten-second hold clears in one batch.
+True drop-on-release is not available on either
 platform (a POSIX terminal never sends key-up, and `msvcrt` only reports
 presses), so this bounds the overshoot to one step per axis instead of
 removing it. Inline console prompts are not loops and keep reading one answer.
@@ -174,31 +176,37 @@ class KeyReader:
 				self._keys.append(key)
 
 
-def coalesce(tokens):
-	"""Latest-wins for movement repeats; every other token is kept as is.
+def coalesce(tokens, groups=None):
+	"""Latest-wins for repeated tokens in one group; every other token is kept.
 
-	`up`/`down` share one axis and `left`/`right` the other, so a backlog can
-	contribute at most one step per axis. Tokens keep their arrival order, and a
-	movement token that is superseded moves to where its latest repeat sits.
+	`groups` maps a token to a group name (default: the movement axes, so
+	`up`/`down` share one group and `left`/`right` the other). A backlog can
+	contribute at most one token per group, which bounds a held key to a single
+	step once it is released. Tokens keep their arrival order, and a token that
+	is superseded moves to where its latest repeat sits.
 	"""
+	groups = _AXIS if groups is None else groups
 	drained = []
 	for token in tokens:
-		axis = _AXIS.get(token)
-		if axis is None:
+		group = groups.get(token)
+		if group is None:
 			drained.append(token)
 			continue
-		drained = [kept for kept in drained if _AXIS.get(kept) != axis]
+		drained = [kept for kept in drained if groups.get(kept) != group]
 		drained.append(token)
 	return drained
 
 
-def drain(read, first=None, max_reads=256):
-	"""Collect the pending tokens without blocking and coalesce movement repeats.
+def drain(read, first=None, max_reads=1024, groups=None):
+	"""Collect the pending tokens without blocking and coalesce repeats.
 
 	`read()` must return the next queued token or `None` when the queue is
 	empty. `first` is a token the caller already took (usually from a blocking
 	read) and starts the batch. At most `max_reads` tokens are pulled so a
-	reader that never reports an empty queue cannot keep a frame from drawing.
+	reader that never reports an empty queue cannot keep a frame from drawing;
+	the default clears a ten-second key hold (about 300 console repeats) in one
+	frame. `groups` is forwarded to `coalesce()` so a caller can mark its own
+	repeatable keys (a pager's page-turn keys) as latest-wins too.
 	"""
 	tokens = [] if first is None else [first]
 	for _ in range(max_reads):
@@ -206,7 +214,7 @@ def drain(read, first=None, max_reads=256):
 		if token is None:
 			break
 		tokens.append(token)
-	return coalesce(tokens)
+	return coalesce(tokens, groups)
 
 
 def _read_key_stream(stream, timeout):

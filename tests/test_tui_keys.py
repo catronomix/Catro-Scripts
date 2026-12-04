@@ -273,6 +273,15 @@ class DrainTests(unittest.TestCase):
 	def test_a_reader_that_never_empties_is_bounded(self):
 		self.assertEqual(len(keys.drain(lambda: "x", max_reads=3)), 3)
 
+	def test_a_ten_second_hold_clears_in_one_batch(self):
+		# ~300 console repeats are what a ten-second hold queued on this host;
+		# a page-turn key is not a movement token, so its group must be declared
+		# or the whole burst replays one per frame after the key is released.
+		groups = {"pagedown": "page", "space": "page"}
+		drained = self.drain(["pagedown"] * 310, groups=groups)
+		self.assertEqual(drained, ["pagedown"])
+		self.assertEqual(self.drain(["space"], groups=groups), ["space"])
+
 
 class WindowsKeyTests(unittest.TestCase):
 	"""The Windows path, driven by a fake `msvcrt` in `sys.modules`."""

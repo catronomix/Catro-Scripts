@@ -186,7 +186,12 @@ class RawModeLifecycleTests(unittest.TestCase):
 				events.append("exit")
 				return False
 
-		def reader(*_args, **_kwargs):
+		def reader(*_args, **kwargs):
+			# A real `read_key(timeout=0)` never blocks and reports None when
+			# nothing arrived since the last frame; only the blocking call
+			# takes the next scripted token, so each one lands in its own frame.
+			if kwargs.get("timeout") == 0:
+				return None
 			return tokens.pop(0) if tokens else None
 
 		stream = FakeStream(tty=True)
