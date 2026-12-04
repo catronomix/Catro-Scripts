@@ -468,6 +468,28 @@ class LauncherViewTest(unittest.TestCase):
 		return tui.Capabilities(level="16", unicode=True, width=80,
 							   isatty=True, plain=False, reason="test")
 
+	def test_lists_scroll_inside_their_panels_while_navigate_stays_pinned(self):
+		state = self.state()
+		records = tuple(
+			{"id": "s{}".format(index), "name": "S{}".format(index),
+			 "size": 0, "description": "Script"}
+			for index in range(40))
+		actions = {"a{}".format(index): {"command": "echo",
+										 "description": "Action"}
+				   for index in range(12)}
+		state["items"] = self.views.build_items(records, actions)
+		cases = ((39, "> S39"), (51, "> a11"), (54, "> EXIT"))
+		for focus, label in cases:
+			state["focus"] = focus
+			for height in (24, 20, 14):
+				screen = self.Screen(80, height)
+				self.views.draw(screen, state, self.cap())
+				out = screen.getvalue()
+				self.assertIn(label, out, (focus, height))
+				self.assertIn("NAVIGATE", out, (focus, height))
+				self.assertIn("ACTIONS", out, (focus, height))
+				self.assertIn("SCRIPTS", out, (focus, height))
+
 	def test_movement_wraps_and_enter_opens_then_runs(self):
 		state = self.state()
 		self.views.handle(state, "up")
@@ -525,7 +547,7 @@ class LauncherViewTest(unittest.TestCase):
 		self.views.draw(self.Screen(), state, self.cap())
 		rows = state["args"]["rows"]
 		rows[0]["check"].toggle()
-		rows[1]["check"].toggle()
+		# A positional is textfield-only: its value is always in play.
 		rows[1]["field"].value = "a b"
 		state["args"]["focus"] = len(rows)  # the Run button row
 		self.assertEqual(self.views.handle(state, "enter"),
@@ -540,7 +562,6 @@ class LauncherViewTest(unittest.TestCase):
 		self.views.handle(state, "enter")
 		self.views.draw(self.Screen(), state, self.cap())
 		rows = state["args"]["rows"]
-		rows[0]["check"].toggle()
 		rows[0]["field"].value = '"a b'
 		state["args"]["focus"] = len(rows)
 		self.assertEqual(self.views.handle(state, "enter"),
@@ -555,11 +576,31 @@ class LauncherViewTest(unittest.TestCase):
 		self.views.handle(state, "enter")
 		self.views.draw(self.Screen(), state, self.cap())
 		rows = state["args"]["rows"]
-		rows[0]["check"].toggle()
 		rows[0]["field"].value = "D:\\Videos\\clip.mp4"
 		state["args"]["focus"] = len(rows)
 		self.assertEqual(self.views.handle(state, "enter"),
 						 ("run", "script", "tool", ["D:\\Videos\\clip.mp4"]))
+
+	def test_an_action_card_is_name_description_and_command_only(self):
+		"""#107: a macro is read-only: no USAGE block, no scraped arg rows."""
+		actions = {"deploy": {"command": "run --target prod [dir]",
+							  "description": "Deploy the build"}}
+		items = self.views.build_items(self.RECORDS, actions)
+		index = len(self.RECORDS)
+		state = {"items": items, "focus": index, "offset": 0,
+				 "mode": "browse"}
+		screen = self.Screen()
+		self.views.draw(screen, state, self.cap())
+		text = tui.strip_ansi(screen.getvalue())
+		self.assertEqual(items[index]["label"], "deploy")
+		self.assertEqual(items[index]["args"], [])
+		self.assertIn("Deploy the build", text)
+		self.assertIn("run --target prod [dir]", text)
+		self.assertNotIn("USAGE", text)
+		self.assertNotIn("ARGUMENTS", text)
+		self.assertNotIn("ENTER runs immediately", text)
+		self.assertEqual(self.views.handle(state, "enter"),
+						 ("run", "action", "deploy", []))
 
 	def test_newfile_args_come_from_its_argparse_definitions(self):
 		"""#80: real flags and hints, not the docstring usage tokens."""
@@ -767,6 +808,40 @@ class LauncherViewTest(unittest.TestCase):
 		self.views.handle(state, "enter")
 		self.assertEqual(state["pane"], "left")
 		self.assertIsNone(state["options"])
+
+	def test_embedded_terminal_option_paints_captured_output(self):
+		# The regression for #105: with the matching toggle on, a run keeps the
+		# launcher open and paints the child's stripped output in the right pane.
+		tui.config.set("tui", "inline_terminal", "1")
+		state = self.state()
+		state["items"].insert(0, {
+			"kind": "script", "id": "bare", "label": "BARE", "description": "",
+			"path": "", "doc": "", "usage": [], "args": [],
+			"terminal": "inline"})
+		state["focus"] = 0
+		raw = ("\x1b[31mfirst\x1b[0m\r\nsecond\r\n"
+			   "lone\rbreak\r\n"
+			   "\x1b]8;;http://example\x1b\\linked\r\n")
+		with mock.patch.object(self.views.dispatch, "capture",
+							   return_value=(0, raw)):
+			self.assertTrue(self.views._embedded_run(
+				state, ("run", "script", "bare", [])))
+		screen = self.Screen()
+		self.views.draw(screen, state, self.cap())
+		text = tui.strip_ansi(screen.getvalue())
+		self.assertIn("first", text)
+		self.assertIn("second", text)
+		self.assertNotIn("[31m", text)
+		# A lone CR breaks the line, and an ST-terminated OSC ends at the ST
+		# instead of eating the rest of the blob.
+		self.assertIn("lone", text)
+		self.assertIn("break", text)
+		self.assertNotIn("lonebreak", text)
+		self.assertIn("linked", text)
+		self.assertEqual(state["mode"], "output")
+		self.assertIsNone(self.views.handle(state, "esc"))
+		self.assertEqual(state["mode"], "browse")
+		self.assertEqual(state["pane"], "left")
 
 	def test_end_key_clamps_help_scroll_so_up_moves(self):
 		cap = tui.Capabilities(level="16", unicode=True, width=80,
