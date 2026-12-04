@@ -147,6 +147,30 @@ class PagerTests(unittest.TestCase):
 		self.assertIn("line-0\n", out)
 		self.assertNotIn("line-8", out)
 
+	def test_eof_exits_instead_of_raising(self):
+		"""A None first key (EOF/non-tty stdin) must exit, not IndexError."""
+		read_fd, write_fd = os.pipe()
+		os.close(write_fd)  # EOF: the next read returns b"" and read_key None.
+		stream = FakeStream(tty=True)
+		posix = mock.Mock(name="os")
+		posix.name = "posix"
+		posix.read = os.read
+
+		def fake_select(readers, writers, errors, timeout):
+			return (list(readers), [], [])
+
+		try:
+			with mock.patch("select.select", fake_select), \
+					mock.patch.object(keys, "os", posix), \
+					mock.patch.object(keys, "raw_mode", contextlib.nullcontext), \
+					mock.patch.object(sys, "stdin", PipeStream(read_fd)):
+				pager.page(["a", "b", "c"], page_size=2, stream=stream)
+		finally:
+			os.close(read_fd)
+		out = stream.getvalue()
+		self.assertIn("a\n", out)
+		self.assertNotIn("c", out)
+
 
 class RawModeLifecycleTests(unittest.TestCase):
 	"""The interactive loop owns raw mode and always hands the terminal back."""

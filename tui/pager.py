@@ -45,12 +45,16 @@ def page(lines, page_size=None, stream=None):
 			if not pending:
 				pending = keys.drain(lambda: keys.read_key(timeout=0),
 									 first=keys.read_key())
+				# drain() never keeps a None, so an empty batch means the
+				# reader hit EOF; leave instead of indexing into nothing.
+				if not pending:
+					return
 			key = pending.pop(0)
-			if key in _EXIT or (key is None and not lines[offset:offset + size]):
+			if key in _EXIT:
 				return
 			if key in _BACK:
 				offset = max(0, offset - size)
-			elif key in _FORWARD or key is None:
+			elif key in _FORWARD:
 				offset += size
 			if offset >= len(lines):
 				return
