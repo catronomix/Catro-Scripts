@@ -141,6 +141,30 @@ class VTScreenTests(unittest.TestCase):
 		self.assertEqual(target._colors[0][1], None)
 		self.assertEqual(target._colors[0][2], "\033[7m")
 
+	def test_truecolor_cells_degrade_to_256_and_16_on_request(self):
+		screen = vtscreen.VTScreen(4, 1)
+		screen.feed(b"\x1b[38;5;196mX\x1b[0m")
+		for level, expected in (("256", "\033[38;5;9m"), ("16", "\033[91m")):
+			with self.subTest(level=level):
+				target = canvas(4, 1)
+				screen.blit(target, level=level)
+				self.assertEqual(target._colors[0][0], expected)
+		plain = canvas(4, 1)
+		screen.blit(plain, level="none")
+		self.assertIsNone(plain._colors[0][0])
+
+	def test_mouse_reporting_and_sgr_encoding_are_read_from_the_child_modes(self):
+		screen = vtscreen.VTScreen(10, 2)
+		self.assertFalse(screen.mouse_reporting)
+		screen.feed(b"\x1b[?1000h\x1b[?1006h")
+		self.assertTrue(screen.mouse_reporting)
+		self.assertTrue(screen.mouse_sgr)
+		screen.feed(b"\x1b[?1006l")
+		self.assertTrue(screen.mouse_reporting)
+		self.assertFalse(screen.mouse_sgr)
+		screen.feed(b"\x1b[?1000l")
+		self.assertFalse(screen.mouse_reporting)
+
 	def test_the_alternate_buffer_swaps_and_restores(self):
 		screen = vtscreen.VTScreen(10, 2)
 		screen.feed(b"main")

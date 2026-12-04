@@ -22,6 +22,9 @@ Keys:
 	Q		leave the launcher (except while a text field is editing)
 	TAB		switch panes
 	UP/DOWN/PgUp/PgDn/HOME/END  scroll the embedded pane after a child exits
+	MOUSE		hover shades a row, press selects/activates, wheel scrolls only;
+			inside the embedded pane the event goes to a child that enabled
+			mouse reporting
 
 The `[tui] inline_terminal` / `tui_terminal` options switch a run from "leave
 the launcher and exit to the shell" to "run it on a real pseudo-terminal in the
@@ -62,8 +65,8 @@ from program.tui_options import (LOOKS, _cycle_text, _options_key,
 								 _options_press, _options_reset,
 								 _options_rows, _options_rows_body,
 								 _options_save)
-from program.tui_stream import (FRAME_PAUSE as _FRAME_PAUSE,
-								_stream_key, _stream_run)
+from program.tui_stream import (FRAME_PAUSE as _FRAME_PAUSE, _stream_key,
+								_stream_mouse, _stream_run)
 from program.tui_paint import (FOOTER, LEFT_MAX, LEFT_MIN, MIN_HEIGHT,
 							   MIN_WIDTH, _ANSI, _background, _blit, _entries,
 							   _left_sections, _paint_left, _paint_panel,
@@ -81,7 +84,14 @@ def handle(state, key):
 	_ensure(state)
 	# The live pane owns every key first: Ctrl-C, ESC, Q and the movement
 	# tokens are forwarded to the child, and only the kill chords stay local.
+	# Mouse events are forwarded only inside the child's grid and only when the
+	# child enabled reporting; the rest is launcher chrome (#116).
 	if state.get("mode") == "stream":
+		event = tui.mouse.parse_token(key)
+		if event is not None:
+			if _stream_mouse(state, event):
+				return None
+			return _mouse(state, event)
 		return _stream_key(state, key)
 	if key == "ctrl-c":
 		return "quit"
@@ -114,9 +124,33 @@ def handle(state, key):
 	return _browse_key(state, key)
 
 
+def _resize(state, screen):
+	"""Force a full repaint and a child resize after a terminal size change.
+
+	`draw()` also notices the new size, but a live pane keeps its grid between
+	frames; on a resize the stale grid is dropped here so the next frame is a
+	full repaint, and the pane's size cache is cleared so `tui_stream.paint()`
+	re-issues the child's pty resize (#119). Returns True when it fired.
+	"""
+	if not screen.poll_resize():
+		return False
+	state["canvas"] = None
+	info = state.get("stream")
+	if info:
+		info["size"] = None
+	return True
+
+
 def _mouse(state, event):
 	"""Mouse press/wheel: select and activate left rows, drive right widgets."""
 	kind, x, y = event[0], event[1], event[2]
+	if kind == "move":
+		# Hover only shades a left-column row; it never moves focus or the
+		# marker, and every later move replaces the previous hovered row.
+		inside = x < state.get("left_width", 0)
+		state["hover"] = (state.get("left_hits", {}).get(y)
+						  if inside else None)
+		return None
 	if kind in ("wheel-up", "wheel-down"):
 		step = -1 if kind == "wheel-up" else 1
 		if x < state.get("left_width", 0):
@@ -174,6 +208,7 @@ def fullscreen(records, actions, cap=None):
 	with tui.Screen() as screen, tui.keys.raw_mode(), \
 			tui.mouse.reporting(screen.stream):
 		while True:
+			_resize(state, screen)
 			draw(screen, state, cap)
 			session = (state.get("stream") or {}).get("session")
 			if state.get("mode") == "stream" and session is not None:

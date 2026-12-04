@@ -181,6 +181,50 @@ class SessionTests(unittest.TestCase):
 		second.closed = True
 		self.assertTrue(wait_for(lambda: session.status == stream.START_FAILED))
 
+	def test_a_failed_restart_does_not_keep_the_old_screen_or_transport(self):
+		first = FakePty([b"OLD"])
+		session = stream.Session(spawn=lambda *a, **k: first)
+		self.assertTrue(session.start(["one"], 8, 1))
+		first.closed = True
+		self.assertTrue(wait_for(lambda: session.status == stream.EXITED))
+		old_screen = session.screen
+
+		def broken(*args, **kwargs):
+			raise conpty.TransportError("boom")
+		session._spawn = broken
+		self.assertFalse(session.start(["two"], 8, 1))
+		self.assertIsNone(session.screen)
+		self.assertIsNone(session._term)
+		self.assertTrue(first.closed)
+		self.assertIsNot(session.screen, old_screen)
+
+	def test_the_queue_drops_the_oldest_chunk_instead_of_growing(self):
+		session = stream.Session(spawn=lambda *a, **k: FakePty(), queue_max=2)
+		session._enqueue(b"a")
+		session._enqueue(b"b")
+		session._enqueue(b"c")
+		self.assertEqual(session.poll(), b"b")
+		self.assertEqual(session.poll(), b"c")
+		self.assertIsNone(session.poll())
+		self.assertEqual(session.dropped, 1)
+
+	def test_close_returns_before_the_transport_finishes_closing(self):
+		class SlowClose(FakePty):
+			def close(self, force=False):
+				time.sleep(0.3)
+				super().close(force)
+
+		term = SlowClose([b"x"])
+		session = stream.Session(spawn=lambda *a, **k: term)
+		session.start(["child"], 8, 1)
+		started = time.monotonic()
+		session.close()
+		elapsed = time.monotonic() - started
+		self.assertLess(elapsed, 0.2)
+		self.assertTrue(wait_for(lambda: session._closer is not None
+								 and not session._closer.is_alive()))
+		self.assertTrue(term.closed)
+
 	def test_kill_tree_escalates_taskkill_to_force_and_closes(self):
 		term = FakePty([b"running"])
 		commands = []

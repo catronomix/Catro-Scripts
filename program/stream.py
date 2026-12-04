@@ -21,7 +21,9 @@ offer the exit-to-shell button:
 
 Empty reads are not EOF on their own: pywinpty returns `""` for an internal
 ignore marker while the child is still alive, so the pump loop only ends when
-`alive()` is false. Queued bytes are always drained first.
+`alive()` is false. Queued bytes are always drained first. The queue is bounded:
+a child that floods faster than a frame drains it drops its oldest chunks
+(`dropped` counts them) instead of growing without limit and freezing the host.
 
 The transport and screen modules are imported inside `start()`, so importing
 the launcher never pulls pywinpty or pyte; a host without them gets a normal
@@ -55,22 +57,26 @@ START_FAILED = "start-failed"
 _PUMP_PAUSE = 0.01   # idle wait between reads; the read itself blocks on Windows
 _GRACE = 1.0         # seconds taskkill gets before /F, and close() its join
 _CLOSE_TIMEOUT = 3.0
+_QUEUE_MAX = 512     # chunks; a flood drops the oldest instead of growing
 
 
 class Session:
 	"""One embedded child: start, pump, feed, write, resize, kill, close."""
 
-	def __init__(self, scrollback=2000, spawn=None, runner=None, grace=_GRACE):
+	def __init__(self, scrollback=2000, spawn=None, runner=None, grace=_GRACE,
+				 queue_max=None):
 		self._spawn = spawn
 		self._runner = runner or subprocess.run
 		self._scrollback = scrollback
 		self._grace = grace
+		self._queue_max = int(queue_max or _QUEUE_MAX)
 		self._term = None
-		self._queue = queue.Queue()
+		self._queue = queue.Queue(maxsize=self._queue_max)
 		self._thread = None
 		self._generation = 0
 		self._closer = None
 		self.screen = None
+		self.dropped = 0
 		self.status = IDLE
 		self.error = None
 
@@ -78,6 +84,18 @@ class Session:
 		"""Spawn the child and begin pumping; False when the start failed."""
 		if self.status == RUNNING:
 			raise RuntimeError("session already running")
+		# A restart is a new run: the previous queue, error, screen, transport
+		# and pump thread must not leak into it. The generation also stops an
+		# old pump that is still winding down from writing into the new queue
+		# or changing its status.
+		self._generation += 1
+		generation = self._generation
+		self._discard()
+		self._queue = queue.Queue(maxsize=self._queue_max)
+		self.dropped = 0
+		self.error = None
+		self.screen = None
+		self._thread = None
 		try:
 			# The transport and screen wheels are optional: import them here so
 			# the launcher still runs on a host without them, and a missing
@@ -88,14 +106,6 @@ class Session:
 			self.error = ("the embedded-terminal libraries are missing: {} "
 						  "(run `catro-scripts installdeps`)".format(error))
 			return False
-		# A restart is a new run: the previous queue, error and pump thread must
-		# not leak into it. The generation also stops an old pump that is still
-		# winding down from writing into the new queue or changing its status.
-		self._generation += 1
-		generation = self._generation
-		self._queue = queue.Queue()
-		self.error = None
-		self._thread = None
 		try:
 			term = (self._spawn or conpty.spawn)(
 				argv, columns=columns, lines=lines, cwd=cwd, env=env)
@@ -184,6 +194,34 @@ class Session:
 					return False
 		return True
 
+	def _discard(self):
+		"""Drop the previous transport and grid so a restart has no stale state.
+
+		Called at the top of `start()` and never on a running session (that
+		raises first), so a failed restart leaves `_term` and `screen` empty and
+		the pane paints its error instead of the last run's frozen grid.
+		"""
+		self.screen = None
+		term, self._term = self._term, None
+		if term is not None:
+			try:
+				term.close(force=True)
+			except Exception:
+				pass
+
+	def _enqueue(self, chunk):
+		"""Queue one chunk, dropping the oldest when the bound is reached."""
+		while True:
+			try:
+				self._queue.put_nowait(chunk)
+				return
+			except queue.Full:
+				try:
+					self._queue.get_nowait()
+					self.dropped += 1
+				except queue.Empty:
+					continue
+
 	def _pump(self, term, generation):
 		received = 0
 		try:
@@ -193,7 +231,7 @@ class Session:
 					if generation != self._generation:
 						return
 					received += len(chunk)
-					self._queue.put(chunk)
+					self._enqueue(chunk)
 					continue
 				if not term.alive():
 					break

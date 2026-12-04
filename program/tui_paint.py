@@ -43,10 +43,11 @@ def _entries(items):
 	return groups
 
 
-def _section_rows(state, entries, width, cap):
+def _section_rows(state, entries, width, cap, pane_active=True):
 	"""One section's label rows and the item index each row belongs to."""
 	items = state["items"]
 	focus = state["focus"]
+	hover = state.get("hover")
 	body, owners = [], []
 	for kind, value in entries:
 		if kind == "empty":
@@ -54,8 +55,10 @@ def _section_rows(state, entries, width, cap):
 								  bg="bg-inside", cap=cap))
 			owners.append(None)
 			continue
+		selected = value == focus
 		body.append(_row(items[value]["label"], max(1, width - 6),
-						 focused=value == focus, cap=cap))
+						 focused=selected, held=selected and not pane_active,
+						 hovered=value == hover, cap=cap))
 		owners.append(value)
 	return body, owners
 
@@ -65,7 +68,7 @@ def _left_sections(state, width, cap):
 	pane_active = state.get("pane", "left") == "left"
 	sections = []
 	for title, entries in _entries(state["items"]):
-		body, owners = _section_rows(state, entries, width, cap)
+		body, owners = _section_rows(state, entries, width, cap, pane_active)
 		current = any(owner is not None and owner == state["focus"]
 					  for owner in owners)
 		sections.append({"title": title, "body": body, "owners": owners,
