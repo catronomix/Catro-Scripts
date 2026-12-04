@@ -95,6 +95,13 @@ class TransportTests(unittest.TestCase):
 			conpty.spawn("catro-scripts help")
 		self.assertEqual(started.call_args[0][0], ["catro-scripts", "help"])
 
+	def test_a_winpty_write_after_exit_is_false_not_an_exception(self):
+		for error in (EOFError("Pty is closed"), OSError("bad fd")):
+			process = mock.Mock()
+			process.write.side_effect = error
+			handle = conpty._WinPty(process)
+			self.assertFalse(handle.write(b"q"), type(error).__name__)
+
 
 class InertImportTests(unittest.TestCase):
 	def test_importing_tui_loads_neither_optional_wheel(self):

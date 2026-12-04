@@ -144,13 +144,30 @@ class Session:
 			total += len(chunk)
 
 	def write(self, data):
-		"""Forward bytes to the child; False when it is not running."""
+		"""Forward bytes to the child; False when it is not running.
+
+		Liveness is checked before the call but the child can exit in the gap,
+		so the transport write is guarded too: a closed pty comes back as a
+		failed `True`/`False` write, never as an exception out of the launcher,
+		and the session transitions to `exited` so the remaining buffered keys
+		are dropped instead of retried.
+		"""
 		if not isinstance(data, (bytes, bytearray)):
 			raise TypeError("session.write() takes bytes, not "
 							+ type(data).__name__)
-		if self.status != RUNNING or self._term is None:
+		if self.status != RUNNING:
 			return False
-		self._term.write(bytes(data))
+		term = self._term
+		if term is None:
+			return False
+		try:
+			sent = term.write(bytes(data))
+		except (EOFError, OSError):
+			sent = False
+		if sent is False:
+			if self.status == RUNNING:
+				self.status = EXITED
+			return False
 		return True
 
 	def resize(self, columns, lines):

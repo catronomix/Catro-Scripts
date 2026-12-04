@@ -72,7 +72,12 @@ class _WinPty:
 		return text.encode("utf-8", "replace")
 
 	def write(self, data):
-		self._process.write(_text(data))
+		"""False when the pty closed under the caller (the child exited)."""
+		try:
+			self._process.write(_text(data))
+		except (EOFError, OSError):
+			return False
+		return True
 
 	def resize(self, columns, lines):
 		self._process.setwinsize(lines, columns)
@@ -123,7 +128,12 @@ class _PosixPty:
 			return b""  # EIO is how a closed pty master reports EOF on Linux
 
 	def write(self, data):
-		os.write(self._fd, _bytes(data))
+		"""False when the master fd is already closed (the child exited)."""
+		try:
+			os.write(self._fd, _bytes(data))
+		except (EOFError, OSError):
+			return False
+		return True
 
 	def resize(self, columns, lines):
 		import fcntl

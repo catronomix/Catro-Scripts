@@ -148,6 +148,18 @@ class SessionTests(unittest.TestCase):
 		self.assertTrue(wait_for(lambda: session.status == stream.EXITED))
 		self.assertFalse(session.write(b"q"))
 
+	def test_a_write_that_loses_the_child_race_returns_false_instead_of_raising(self):
+		class Vanishing(FakePty):
+			def write(self, data):
+				raise EOFError("Pty is closed")
+
+		term = Vanishing([b"x"])
+		session = stream.Session(spawn=lambda *a, **k: term)
+		session.start(["child"], 8, 1)
+		self.assertFalse(session.write(b"q"))
+		self.assertEqual(session.status, stream.EXITED)
+		self.assertFalse(session.write(b"held key"))
+
 	def test_write_rejects_non_bytes_instead_of_stringifying_the_sentinel(self):
 		term = FakePty([b"x"])
 		session = stream.Session(spawn=lambda *a, **k: term)
