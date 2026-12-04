@@ -106,6 +106,9 @@ class NoPrivateAnsiTest(unittest.TestCase):
 	MIGRATED = (
 				"program/__main__.py", "program/views_list.py",
 				"program/views_help.py", "program/views_tui.py",
+				"program/tui_args.py", "program/tui_browse.py",
+				"program/tui_options.py", "program/tui_output.py",
+				"program/tui_paint.py",
 				"scripts/action/__main__.py", "scripts/count/__main__.py",
 				"scripts/oc/__main__.py", "scripts/oc_volta/__main__.py",
 				"scripts/sanitize/__main__.py",
@@ -201,7 +204,7 @@ class ThemedOutputTest(unittest.TestCase):
 
 	# Program plumbing, not a command page: no user-facing output of its own.
 	PROGRAM_INTERNALS = ("program/__init__.py", "program/dispatch.py",
-						 "program/__main__.py")
+						 "program/tui_state.py", "program/__main__.py")
 
 	# Full-screen engines: they own the whole screen (curses, the alternate
 	# screen or the plugin canvas) and paint their frame from the palette, so
