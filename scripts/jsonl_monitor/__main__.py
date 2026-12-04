@@ -1106,130 +1106,134 @@ def toggle_collapse(monitor):
         s.mtime = 0
 
 
+_REPEAT_GROUPS = {
+    "up": "vertical", "down": "vertical",
+    "left": "horizontal", "right": "horizontal",
+    "pageup": "page-up", "pagedown": "page-down",
+}
+
+
 def run_loop(screen, cap, args):
     """The event loop: keyboard, file polling, resize handling, one render."""
     monitor = Monitor(args.parser, args.dir)
     last_rendered_rows = {}
-    pending = []
 
     while True:
-        # Drain the backlog once per frame: a held arrow that queued faster
-        # than the render collapses to its latest step per axis instead of
-        # replaying after release. Frames replay the small batch one key at a
-        # time so the 10Hz render still shows each surviving change.
-        if not pending:
-            pending = tui.keys.drain(lambda: tui.keys.read_key(timeout=0))
-        key = pending.pop(0) if pending else None
-        if key == "ctrl-c":
-            break
+        # One frame consumes the whole backlog: repeats of a scroll key
+        # collapse to their latest token, so a held key moves one step and
+        # none of it replays after the key is released.
+        for key in tui.keys.drain(lambda: tui.keys.read_key(timeout=0),
+                                  groups=_REPEAT_GROUPS) or (None,):
+            if key == "ctrl-c":
+                return
 
-        if key == "l":
-            monitor.show_legend = not monitor.show_legend
+            if key == "l":
+                monitor.show_legend = not monitor.show_legend
 
-        # Mode 1: Main Overview Mode
-        if monitor.mode == "main":
-            if key in ("q", "esc"):
-                break
+            # Mode 1: Main Overview Mode
+            if monitor.mode == "main":
+                if key in ("q", "esc"):
+                    return
 
-            if len(monitor.sorted_files) > 0:
-                monitor.selected_index = min(
-                    monitor.selected_index, max(0, len(monitor.sorted_files) - 1)
-                )
-                active_file = monitor.sorted_files[monitor.selected_index]
+                if len(monitor.sorted_files) > 0:
+                    monitor.selected_index = min(
+                        monitor.selected_index, max(0, len(monitor.sorted_files) - 1)
+                    )
+                    active_file = monitor.sorted_files[monitor.selected_index]
+                    state = monitor.files_state.get(active_file)
+
+                    if state:
+                        if key == "up":
+                            monitor.selected_index = max(0, monitor.selected_index - 1)
+                        elif key == "down":
+                            monitor.selected_index = min(
+                                len(monitor.sorted_files) - 1,
+                                monitor.selected_index + 1,
+                            )
+                        elif key == "left":
+                            state.scroll_offset += 10
+                        elif key == "right":
+                            state.scroll_offset = max(0, state.scroll_offset - 10)
+                        elif key == "a":
+                            state.scroll_offset = 0
+                        elif key == "enter":
+                            monitor.mode = "fullscreen"
+                            monitor.fullscreen_file = active_file
+                            monitor.fullscreen_scroll_y = 0
+                            # Repaint: the theme background replaces the old view,
+                            # so the transition does not leave stale rows on the
+                            # terminal's own background colour.
+                            _repaint(screen, cap)
+                            last_rendered_rows.clear()
+                        elif key == "h":
+                            toggle_collapse(monitor)
+
+            # Mode 2: Full Screen File Reading Mode
+            elif monitor.mode == "fullscreen":
+                active_file = monitor.fullscreen_file
                 state = monitor.files_state.get(active_file)
 
                 if state:
-                    if key == "up":
-                        monitor.selected_index = max(0, monitor.selected_index - 1)
-                    elif key == "down":
-                        monitor.selected_index = min(
-                            len(monitor.sorted_files) - 1,
-                            monitor.selected_index + 1,
-                        )
-                    elif key == "left":
-                        state.scroll_offset += 10
-                    elif key == "right":
-                        state.scroll_offset = max(0, state.scroll_offset - 10)
-                    elif key == "a":
-                        state.scroll_offset = 0
-                    elif key == "enter":
-                        monitor.mode = "fullscreen"
-                        monitor.fullscreen_file = active_file
-                        monitor.fullscreen_scroll_y = 0
-                        # Repaint: the theme background replaces the old view,
-                        # so the transition does not leave stale rows on the
-                        # terminal's own background colour.
+                    cols, rows = screen.size()
+                    viewport_height = rows - 2
+                    rendered_lines, event_line_map = build_fullscreen_rendered_lines(
+                        state.events, cols
+                    )
+                    total_lines = len(rendered_lines)
+                    max_scroll = max(0, total_lines - viewport_height)
+
+                    if key in ("esc", "q", "enter", "b"):
+                        monitor.mode = "main"
                         _repaint(screen, cap)
                         last_rendered_rows.clear()
+                    elif key == "up":
+                        monitor.fullscreen_scroll_y = max(
+                            0, monitor.fullscreen_scroll_y - 1
+                        )
+                    elif key == "down":
+                        monitor.fullscreen_scroll_y = min(
+                            max_scroll, monitor.fullscreen_scroll_y + 1
+                        )
+                    elif key == "pageup":
+                        monitor.fullscreen_scroll_y = max(
+                            0, monitor.fullscreen_scroll_y - viewport_height
+                        )
+                    elif key == "pagedown":
+                        monitor.fullscreen_scroll_y = min(
+                            max_scroll, monitor.fullscreen_scroll_y + viewport_height
+                        )
+                    elif key in ("home", "g"):
+                        monitor.fullscreen_scroll_y = 0
+                    elif key in ("end", "G"):
+                        monitor.fullscreen_scroll_y = max_scroll
+                    elif key == "right":
+                        if rendered_lines:
+                            curr_line = min(
+                                monitor.fullscreen_scroll_y, total_lines - 1
+                            )
+                            curr_ev = rendered_lines[curr_line][0]
+                            next_ev = curr_ev + 1
+                            if next_ev in event_line_map:
+                                monitor.fullscreen_scroll_y = min(
+                                    max_scroll, event_line_map[next_ev]
+                                )
+                    elif key == "left":
+                        if rendered_lines:
+                            curr_line = min(
+                                monitor.fullscreen_scroll_y, total_lines - 1
+                            )
+                            curr_ev = rendered_lines[curr_line][0]
+                            start_of_curr = event_line_map.get(curr_ev, 0)
+                            if monitor.fullscreen_scroll_y > start_of_curr:
+                                monitor.fullscreen_scroll_y = start_of_curr
+                            else:
+                                prev_ev = curr_ev - 1
+                                if prev_ev in event_line_map:
+                                    monitor.fullscreen_scroll_y = event_line_map[
+                                        prev_ev
+                                    ]
                     elif key == "h":
                         toggle_collapse(monitor)
-
-        # Mode 2: Full Screen File Reading Mode
-        elif monitor.mode == "fullscreen":
-            active_file = monitor.fullscreen_file
-            state = monitor.files_state.get(active_file)
-
-            if state:
-                cols, rows = screen.size()
-                viewport_height = rows - 2
-                rendered_lines, event_line_map = build_fullscreen_rendered_lines(
-                    state.events, cols
-                )
-                total_lines = len(rendered_lines)
-                max_scroll = max(0, total_lines - viewport_height)
-
-                if key in ("esc", "q", "enter", "b"):
-                    monitor.mode = "main"
-                    _repaint(screen, cap)
-                    last_rendered_rows.clear()
-                elif key == "up":
-                    monitor.fullscreen_scroll_y = max(
-                        0, monitor.fullscreen_scroll_y - 1
-                    )
-                elif key == "down":
-                    monitor.fullscreen_scroll_y = min(
-                        max_scroll, monitor.fullscreen_scroll_y + 1
-                    )
-                elif key == "pageup":
-                    monitor.fullscreen_scroll_y = max(
-                        0, monitor.fullscreen_scroll_y - viewport_height
-                    )
-                elif key == "pagedown":
-                    monitor.fullscreen_scroll_y = min(
-                        max_scroll, monitor.fullscreen_scroll_y + viewport_height
-                    )
-                elif key in ("home", "g"):
-                    monitor.fullscreen_scroll_y = 0
-                elif key in ("end", "G"):
-                    monitor.fullscreen_scroll_y = max_scroll
-                elif key == "right":
-                    if rendered_lines:
-                        curr_line = min(
-                            monitor.fullscreen_scroll_y, total_lines - 1
-                        )
-                        curr_ev = rendered_lines[curr_line][0]
-                        next_ev = curr_ev + 1
-                        if next_ev in event_line_map:
-                            monitor.fullscreen_scroll_y = min(
-                                max_scroll, event_line_map[next_ev]
-                            )
-                elif key == "left":
-                    if rendered_lines:
-                        curr_line = min(
-                            monitor.fullscreen_scroll_y, total_lines - 1
-                        )
-                        curr_ev = rendered_lines[curr_line][0]
-                        start_of_curr = event_line_map.get(curr_ev, 0)
-                        if monitor.fullscreen_scroll_y > start_of_curr:
-                            monitor.fullscreen_scroll_y = start_of_curr
-                        else:
-                            prev_ev = curr_ev - 1
-                            if prev_ev in event_line_map:
-                                monitor.fullscreen_scroll_y = event_line_map[
-                                    prev_ev
-                                ]
-                elif key == "h":
-                    toggle_collapse(monitor)
 
         # 2. Poll Files
         monitor.poll_files()
