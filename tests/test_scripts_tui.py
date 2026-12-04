@@ -809,6 +809,32 @@ class LauncherViewTest(unittest.TestCase):
 		self.assertEqual(state["pane"], "left")
 		self.assertIsNone(state["options"])
 
+	def test_embedded_terminal_option_paints_captured_output(self):
+		# The regression for #105: with the matching toggle on, a run keeps the
+		# launcher open and paints the child's stripped output in the right pane.
+		tui.config.set("tui", "inline_terminal", "1")
+		state = self.state()
+		state["items"].insert(0, {
+			"kind": "script", "id": "bare", "label": "BARE", "description": "",
+			"path": "", "doc": "", "usage": [], "args": [],
+			"terminal": "inline"})
+		state["focus"] = 0
+		raw = "\x1b[31mfirst\x1b[0m\r\nsecond\r\n"
+		with mock.patch.object(self.views.dispatch, "capture",
+							   return_value=(0, raw)):
+			self.assertTrue(self.views._embedded_run(
+				state, ("run", "script", "bare", [])))
+		screen = self.Screen()
+		self.views.draw(screen, state, self.cap())
+		text = tui.strip_ansi(screen.getvalue())
+		self.assertIn("first", text)
+		self.assertIn("second", text)
+		self.assertNotIn("[31m", text)
+		self.assertEqual(state["mode"], "output")
+		self.assertIsNone(self.views.handle(state, "esc"))
+		self.assertEqual(state["mode"], "browse")
+		self.assertEqual(state["pane"], "left")
+
 	def test_end_key_clamps_help_scroll_so_up_moves(self):
 		cap = tui.Capabilities(level="16", unicode=True, width=80,
 							   isatty=True, plain=False, reason="test")

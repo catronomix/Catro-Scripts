@@ -18,9 +18,13 @@ Keys:
 	LEFT		back out of the right pane (never quits)
 	H		toggle the help page for the focused item
 	E		edit the backing file in micro/nano/vim (or [tui] editor)
-	ESC		back out of a pane, or leave the launcher
+	ESC		back out of a pane, or leave the launcher; returns from output
 	Q		leave the launcher (except while a text field is editing)
 	TAB		switch panes
+
+The `[tui] inline_terminal` / `tui_terminal` options switch a run from "leave
+the launcher and exit to the shell" to "capture the output and paint it in the
+right pane", matched to whether the script imports `tui`.
 
 Options and history panes read and write `config.ini` through `tui.config`;
 the options Theme control writes `theme.ini` through `tui.theme_engine`.
@@ -42,7 +46,7 @@ import tui.theme_engine
 
 import utils.argspec as argspec
 import utils.scan as scan
-from program import views_help
+from program import dispatch, views_help
 from scripts.action import __main__ as action
 from tui import config
 
@@ -57,8 +61,8 @@ FOOTER = ("UP/DOWN move   ENTER open   H help   E edit   TAB pane   "
 LOOKS = ("soft", "light", "dark")
 
 # `[tui]` settings the options pane persists; (default) is the shipped value.
-# Both terminal toggles default off: the launcher keeps exiting to the shell,
-# which is the only runner it has today.
+# Both terminal toggles default off: the launcher exits to the shell. Switched
+# on, a run is captured and its output painted in the right pane instead.
 OPTION_DEFAULTS = {
 	"inline_terminal": "0",
 	"tui_terminal": "0",
@@ -70,6 +74,7 @@ OPTION_DEFAULTS = {
 EDITOR_CHAIN = ("micro", "nano", "vim")
 
 _ANSI = re.compile("(\x1b\\[[0-9;]*m)")
+_TUI_IMPORT = re.compile(r"^\s*(?:from\s+tui\b|import\s+tui\b)", re.M)
 _ARG = re.compile(r"\[([^\[\]]+)\]|<([^<>]+)>|(?<![\w-])(--?[A-Za-z][\w-]*)")
 
 
@@ -132,7 +137,15 @@ def _script_item(record):
 		"kind": "script", "id": record["id"], "label": record["name"],
 		"description": record["description"], "path": path, "doc": doc,
 		"usage": _usage(doc), "args": None,
+		"terminal": "tui" if _uses_tui(path) else "inline",
 	}
+
+
+def _uses_tui(path):
+	"""A script that imports `tui` drives the screen itself, so it is a TUI
+	script for the `tui_terminal` toggle; everything else is inline."""
+	with open(path, encoding="utf-8", errors="replace") as handle:
+		return bool(_TUI_IMPORT.search(handle.read()))
 
 
 def _item_args(item):
@@ -159,7 +172,7 @@ def _action_item(name, details):
 	return {
 		"kind": "action", "id": name, "label": name,
 		"description": description, "path": action.ACTIONS_FILE, "doc": "",
-		"usage": [], "args": [], "command": command,
+		"usage": [], "args": [], "command": command, "terminal": "inline",
 	}
 
 
@@ -870,6 +883,12 @@ def _paint_right(canvas, state, x, y, width, height, cap):
 	state["right_widgets"] = []
 	item = state["items"][state["focus"]]
 	active = state.get("pane", "left") == "right"
+	if state.get("mode") == "output" and state.get("output"):
+		rows = _output_rows(state, width, height, cap)
+		_paint_panel(canvas, x, y, width, height,
+					 "OUTPUT: " + state["output"]["id"], rows, state, cap,
+					 active=active)
+		return
 	if state.get("help"):
 		title = "HELP: " + item["label"]
 		rows = [{"line": line} for line in _help_rows(item, state, width, cap)]
@@ -922,6 +941,7 @@ def _ensure(state):
 	state.setdefault("left_hits", {})
 	state.setdefault("right_hits", {})
 	state.setdefault("right_widgets", [])
+	state.setdefault("output", None)
 
 
 def _move(state, delta):
@@ -1235,6 +1255,8 @@ def handle(state, key):
 		return None
 
 	mode = state.get("mode", "browse")
+	if mode == "output":
+		return _output_key(state, key)
 	if mode == "options":
 		return _options_key(state, key)
 	if mode == "args":
@@ -1348,6 +1370,68 @@ def _print_history(cap):
 									else ". " + name))
 
 
+def _embedded(item):
+	"""Whether the item's `[tui]` toggle asks for output in the right pane."""
+	return _flag(item.get("terminal", "inline") + "_terminal", False)
+
+
+def _item_for(state, kind, name):
+	"""The item a returned run tuple names."""
+	for item in state["items"]:
+		if item["kind"] == kind and item["id"] == name:
+			return item
+	return None
+
+
+def _embedded_run(state, choice):
+	"""Run one selection with its output captured into the right pane.
+
+	Returns False when embedded output is off: the caller then keeps the
+	shell-run behavior and hands the tuple to `program.dispatch`.
+	"""
+	_, kind, name, extra = choice
+	item = _item_for(state, kind, name)
+	if item is None or not _embedded(item):
+		return False
+	if kind == "action":
+		code, text = dispatch.capture("action", ["run", name, *extra])
+	else:
+		code, text = dispatch.capture(name, extra)
+	state["output"] = {"id": name, "code": code, "text": text}
+	state["mode"] = "output"
+	state["pane"] = "right"
+	if not remember(kind, name):
+		sys.stderr.write(tui.status(
+			"warn", "Could not save history to " + str(config.path())) + "\n")
+	return True
+
+
+def _output_rows(state, width, height, cap):
+	"""The captured run's tail plus its exit status, sized to the pane."""
+	output = state["output"]
+	body = tui.output.lines(output["text"]) or ["(no output)"]
+	visible = max(1, height - 4)
+	rows = [{"line": _ink(tui.truncate(line, width - 6), cap)}
+			for line in body[-visible:]]
+	label = "{} exit {}".format(
+		"ok" if output["code"] == 0 else "failed", output["code"])
+	rows.append({"line": ""})
+	rows.append({"line": tui.status(
+		"info" if output["code"] == 0 else "warn",
+		label + ": ENTER or ESC returns to the launcher.",
+		width=width - 6, bg="bg-inside", cap=cap)})
+	return rows
+
+
+def _output_key(state, key):
+	"""ENTER/ESC/LEFT leave the output pane, never the launcher."""
+	if key in ("enter", "space", "esc", "left"):
+		state["output"] = None
+		state["mode"] = "browse"
+		state["pane"] = "left"
+	return None
+
+
 def fullscreen(records, actions, cap=None):
 	"""Run the launcher until quit or selection; returns a tuple or None."""
 	cap = cap or tui.detect()
@@ -1363,6 +1447,7 @@ def fullscreen(records, actions, cap=None):
 		"saved": None,
 		"args": None,
 		"options": None,
+		"output": None,
 	}
 	result = None
 	with tui.Screen() as screen, tui.keys.raw_mode(), \
@@ -1380,6 +1465,10 @@ def fullscreen(records, actions, cap=None):
 					_print_history(cap)
 					return None
 				if isinstance(result, tuple):
+					if _embedded_run(state, result):
+						result = None
+						cap = tui.detect()
+						continue
 					break
 				cap = tui.detect()
 			if isinstance(result, tuple):
