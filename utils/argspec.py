@@ -18,12 +18,15 @@ Scripts that parse argv by hand stay on the launcher's manual usage box.
 
 Spec JSON (spec_version 1):
 	{spec_version: 1, script, options: [{flags, takes_value, multiple,
-	 default, hint, help}], positionals: [...], subparsers: {dest,
+	 default, hint, help, required}], positionals: [...], subparsers: {dest,
 	 commands: {name: spec}} | None}
 Options carry the whole flag list; the launcher emits `flags[0]`. `takes_value`
 false means a check row; a valued option gets a hinted field. `multiple` folds
 `nargs` `*`/`+` and append actions. `hint` is the metavar or the dest. Defaults
 are reported but never auto-emitted; the launcher greys them in the empty field.
+`required` is argparse's own `required` for options and "cannot be omitted"
+(nargs other than `?`/`*`) for positionals; the AST fallback never guesses, so
+it reports false there.
 
 Each launcher row is a dict:
 	name		display label, e.g. `-d/--dirs` or `outdir`
@@ -33,6 +36,7 @@ Each launcher row is a dict:
 	hint		metavar/dest for a value field, "" for boolean
 	multi		True when the argument accepts several values
 	default		the parser default, shown greyed and never emitted
+	required		True when the run must supply a value (positionals too)
 """
 
 import argparse
@@ -50,7 +54,7 @@ SPEC_VERSION = 1
 TIMEOUT = 5
 CACHE_FILE = "argspec-cache.json"
 # Bumped when the serialiser changes, so an old cached spec is re-read.
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 
 _MEMORY = {}
 _DISK = None
@@ -93,6 +97,11 @@ def _multiple(action):
 			or isinstance(action, argparse._AppendAction))
 
 
+def _required_positional(action):
+	"""True when the positional cannot be omitted (`?`/`*` accept none)."""
+	return action.nargs not in ("?", "*")
+
+
 def _option(action):
 	"""One optional argument as a contract option dict."""
 	return {
@@ -102,6 +111,7 @@ def _option(action):
 		"default": _plain(action.default),
 		"hint": _hint(action),
 		"help": action.help if isinstance(action.help, str) else "",
+		"required": bool(getattr(action, "required", False)),
 	}
 
 
@@ -114,6 +124,7 @@ def _positional(action):
 		"default": _plain(action.default),
 		"hint": _hint(action),
 		"help": action.help if isinstance(action.help, str) else "",
+		"required": _required_positional(action),
 	}
 
 
@@ -275,6 +286,7 @@ def rows_from_spec(spec):
 			"hint": option.get("hint", ""),
 			"multi": bool(option.get("multiple")),
 			"default": option.get("default"),
+			"required": bool(option.get("required")),
 		})
 	for positional in spec.get("positionals") or []:
 		dest = positional.get("dest", "")
@@ -283,6 +295,7 @@ def rows_from_spec(spec):
 			"hint": positional.get("hint", "") or dest,
 			"multi": bool(positional.get("multiple")),
 			"default": positional.get("default"),
+			"required": bool(positional.get("required")),
 		})
 	return rows
 
@@ -350,6 +363,7 @@ def _spec(call):
 			options.get("metavar"), options.get("choices"), dest, multi),
 		"multi": multi,
 		"default": None,
+		"required": False,
 	}
 
 

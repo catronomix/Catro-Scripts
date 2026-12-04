@@ -547,7 +547,7 @@ class LauncherViewTest(unittest.TestCase):
 		self.views.draw(self.Screen(), state, self.cap())
 		rows = state["args"]["rows"]
 		rows[0]["check"].toggle()
-		rows[1]["check"].toggle()
+		# A positional is textfield-only: its value is always in play.
 		rows[1]["field"].value = "a b"
 		state["args"]["focus"] = len(rows)  # the Run button row
 		self.assertEqual(self.views.handle(state, "enter"),
@@ -562,7 +562,6 @@ class LauncherViewTest(unittest.TestCase):
 		self.views.handle(state, "enter")
 		self.views.draw(self.Screen(), state, self.cap())
 		rows = state["args"]["rows"]
-		rows[0]["check"].toggle()
 		rows[0]["field"].value = '"a b'
 		state["args"]["focus"] = len(rows)
 		self.assertEqual(self.views.handle(state, "enter"),
@@ -577,7 +576,6 @@ class LauncherViewTest(unittest.TestCase):
 		self.views.handle(state, "enter")
 		self.views.draw(self.Screen(), state, self.cap())
 		rows = state["args"]["rows"]
-		rows[0]["check"].toggle()
 		rows[0]["field"].value = "D:\\Videos\\clip.mp4"
 		state["args"]["focus"] = len(rows)
 		self.assertEqual(self.views.handle(state, "enter"),
