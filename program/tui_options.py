@@ -11,6 +11,7 @@ with its limit, and the Save/Revert/Cancel buttons. Persists `config.ini
 import tui
 import tui.theme_engine
 
+from program import stream_options
 from program.tui_browse import _back, _ink
 from program.tui_state import HISTORY_LIMIT, OPTION_DEFAULTS, _flag
 from tui import config
@@ -19,12 +20,13 @@ LOOKS = ("soft", "light", "dark")
 
 
 def _options_rows(state, width, cap):
-	"""The options pane's seven controls, in display order.
+	"""The options pane's eight controls, in display order.
 
 	Every control owns exactly one row: Theme, the two embedded-terminal
-	toggles, Print command history, the editor command, Save history with its
-	limit, and the Save/Revert/Cancel buttons. The width-dependent fields are
-	sized from the pane interior so the row never spills past the frame.
+	toggles, the embedded scrollback cap, Print command history, the editor
+	command, Save history with its limit, and the Save/Revert/Cancel buttons.
+	The width-dependent fields are sized from the pane interior so the row
+	never spills past the frame.
 	"""
 	options = state.get("options")
 	if options:
@@ -48,6 +50,8 @@ def _options_rows(state, width, cap):
 		 "widget": tui.CheckField(
 			 0, 0, "TUI scripts: use embedded terminal",
 			 _flag("tui_terminal", False), cap=cap)},
+		{"kind": "scrollback", "key": "scrollback",
+		 "control": stream_options.ScrollbackControl(cap=cap)},
 		{"kind": "check", "key": "print_history",
 		 "widget": tui.CheckField(
 			 0, 0, "Print command history on close",
@@ -104,6 +108,9 @@ def _options_save(state):
 					ok = False
 		elif key in OPTION_DEFAULTS:
 			ok = config.set("tui", key, value) and ok
+	for row in options.get("rows") or []:
+		if row["kind"] == "scrollback":
+			ok = row["control"].save() and ok
 	state["saved"] = ok
 	return ok
 
@@ -134,6 +141,21 @@ def _options_rows_body(state, width, cap):
 			field = control["widget"]
 			line = prefix + " " * field.width + control["suffix"]
 			add(control, line, [(field, len(prefix))], focused)
+			continue
+		if kind == "scrollback":
+			control_row = control["control"]
+			field = control_row.field
+			save = control_row.buttons[0][1]
+			revert = control_row.buttons[1][1]
+			prefix = marker + stream_options.LABEL
+			line = (prefix + " " * field.width + "   " + " " * save.width
+					+ "  " + " " * revert.width)
+			save_x = len(prefix) + field.width + 3
+			add(control, line,
+				[(field, len(prefix), focused and control_row.selected == 0),
+				 (save, save_x, focused and control_row.selected == 1),
+				 (revert, save_x + save.width + 2,
+				  focused and control_row.selected == 2)], focused)
 			continue
 		if kind == "history":
 			check, limit = control["widget"], control["limit"]
@@ -191,7 +213,8 @@ def _options_key(state, key):
 		state["pane"] = "left"
 		state["mode"] = "browse"
 		return None
-	if key == "left":
+	row = rows[options["focus"]]
+	if key == "left" and row["kind"] != "scrollback":
 		return _back(state)
 	if key in ("up", "down"):
 		step = -1 if key == "up" else 1
@@ -203,6 +226,17 @@ def _options_key(state, key):
 		return None
 	row = rows[options["focus"]]
 	kind = row["kind"]
+	if kind == "scrollback":
+		# The mounted control owns its field/Save/Revert row: printable keys,
+		# LEFT/RIGHT, ENTER and SPACE drive it; UP/DOWN/TAB/ESC still move the
+		# pane because they were handled above.
+		action = row["control"].key(key)
+		if action == "save":
+			_options_save(state)
+		elif action == "revert":
+			row["control"].revert()
+			state["saved"] = None
+		return None
 	if kind == "select":
 		if key in ("enter", "space", "right"):
 			row["widget"].cycle(1)

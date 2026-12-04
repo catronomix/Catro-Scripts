@@ -14,8 +14,8 @@ import tui
 from program.tui_args import _args_rows_body
 from program.tui_browse import _browse_rows, _history_rows, _help_rows, _row
 from program.tui_options import _options_rows_body
-from program.tui_output import _output_rows
 from program.tui_state import _ensure
+from program import tui_stream
 
 LEFT_MAX = 28
 LEFT_MIN = 20
@@ -195,7 +195,14 @@ def draw(screen, state, cap):
 		screen.flush()
 		return
 	_ensure(state)
-	canvas = tui.Canvas(width, height, stream=screen)
+	streaming = state.get("mode") == "stream"
+	canvas = state.get("canvas")
+	if not streaming or canvas is None or canvas.width != width \
+			or canvas.height != height or canvas.stream is not screen:
+		# Only a live pane reuses its grid, so its per-frame diff can be cells
+		# that changed; every other draw repaints from scratch as before.
+		canvas = tui.Canvas(width, height, stream=screen)
+		state["canvas"] = canvas if streaming else None
 	_background(canvas, cap)
 
 	header = tui.header(
@@ -213,6 +220,7 @@ def draw(screen, state, cap):
 	right_width = max(10, width - left_width - 1)
 	state["left_width"] = left_width
 	state["right_width"] = right_width
+	state["right_height"] = body_height
 	state["cap"] = cap
 
 	_paint_left(canvas, state, left_width, body_y, body_height, cap)
@@ -220,7 +228,7 @@ def draw(screen, state, cap):
 				 body_height, cap)
 	footer = tui.fill(FOOTER, width, bg="header-bg", fg="header-fg", cap=cap)
 	_blit(canvas, 0, height - 1, footer, width)
-	canvas.render()
+	canvas.render(full=not streaming)
 
 
 def _paint_right(canvas, state, x, y, width, height, cap):
@@ -229,11 +237,8 @@ def _paint_right(canvas, state, x, y, width, height, cap):
 	state["right_widgets"] = []
 	item = state["items"][state["focus"]]
 	active = state.get("pane", "left") == "right"
-	if state.get("mode") == "output" and state.get("output"):
-		rows = _output_rows(state, width, height, cap)
-		_paint_panel(canvas, x, y, width, height,
-					 "OUTPUT: " + state["output"]["id"], rows, state, cap,
-					 active=active)
+	if state.get("mode") == "stream" and state.get("stream"):
+		tui_stream.paint(canvas, state, x, y, width, height, cap, _blit)
 		return
 	if state.get("help"):
 		title = "HELP: " + item["label"]

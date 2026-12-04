@@ -30,6 +30,9 @@ Layout:
 	widgets   buttons, fields, list, scrollbar (re-exports widgetkit)
 	progress  Spinner, ProgressBar, LiveRegion
 	output    captured child output reduced to plain lines
+	conpty    optional PTY transport seam (pywinpty on Windows, stdlib pty otherwise)
+	vtscreen  optional pyte-backed VT screen model and Canvas blit
+	vtinput   key-token -> VT byte encoder, with the local kill chords
 	pager     paged output
 	hyperlink OSC 8 clickable links (wrap/supported/paint/is_openable)
 	loop      FrameLoop, ScreensaverHost
@@ -39,13 +42,15 @@ change, no third-party import. Submodules keep their module names as attributes
 (`tui.palette` is the module; use `tui.palette.palette()` for the palette dict),
 and the common helpers are re-exported at the top level. `tui.chrome` is the
 page-chrome module and its helpers are re-exported by name; `tui.page` is still
-the pager helper, not a module.
+the pager helper, not a module. `tui.conpty` and `tui.vtscreen` are the optional
+embedded-terminal seams: they carry the pywinpty/pyte imports, so they are
+listed above but imported on demand to keep this package inert.
 
 Usage:
 	from tui import caps, palette, table
 """
 
-from . import canvas, caps, chrome, chrome_controls, chrome_panels, color_levels, color_math, colorpicker, colorpicker_panel, config, hyperlink, keys, loop, mouse, output, overwrite, palette, pager, progress, prompts, screen, sgr, table, table_glyphs, text, widgetkit, widgets
+from . import canvas, caps, chrome, chrome_controls, chrome_panels, color_levels, color_math, colorpicker, colorpicker_panel, config, hyperlink, keys, loop, mouse, output, overwrite, palette, pager, progress, prompts, screen, sgr, table, table_glyphs, text, vtinput, widgetkit, widgets
 from .caps import Capabilities, detect, init_ansi, require_tty
 from .chrome import (button, field, fill, header, menu, panel, rule, scrollbar,
 					 status, status_panel)
@@ -70,8 +75,8 @@ __all__ = [
 	"canvas", "caps", "chrome", "chrome_controls", "chrome_panels",
 	"color_levels", "color_math", "colorpicker", "config", "keys", "loop",
 	"hyperlink", "mouse", "output", "overwrite", "palette", "pager", "progress",
-	"prompts", "screen", "table", "table_glyphs", "text", "widgetkit",
-	"widgets",
+	"prompts", "screen", "table", "table_glyphs", "text", "vtinput",
+	"widgetkit", "widgets",
 	"Capabilities", "detect", "init_ansi", "require_tty",
 	"OverwriteGate",
 	"WCAG_AA", "ColorPicker", "contrast_ratio", "hex_to_rgb", "hsv_to_rgb",

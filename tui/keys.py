@@ -6,8 +6,12 @@ Raw (cbreak) mode, key decoding and a background reader, generalised from
 `keygen.py` and the screensaver's listener.
 
 Tokens: up, down, left, right, home, end, pageup, pagedown, enter, esc,
-backspace, delete, tab, shift-tab, space, ctrl-a .. ctrl-z, or the character
-itself. A bare ESC is told apart from an escape sequence by a short read timeout.
+backspace, delete, tab, shift-tab, space, pause, ctrl-a .. ctrl-z, or the
+character itself. A bare ESC is told apart from an escape sequence by a short
+read timeout. `pause` is the Windows Pause key: the console sends the same
+`\\x00\\x45` scan code with or without Ctrl, so every Pause press arrives here
+as `pause`. Ctrl-Break is a console control event, not a keystroke, so it never
+reaches this decoder and has no token.
 An unmapped Windows special key (`\\x00`/`\\xe0` plus a byte the table does not
 know) is dropped here and the next key is read, so a consumer never sees a
 `None` - which a loop reads as EOF - or a wrong action from a key it does not
@@ -80,6 +84,10 @@ _WINDOWS_SPECIAL = {
 	"S": "delete", "R": "insert",
 	";": "f1", "<": "f2", "=": "f3", ">": "f4", "?": "f5",
 	"@": "f6", "A": "f7", "B": "f8", "C": "f9", "D": "f10",
+	# Pause is the one special key with real output: WINDOWS_SPECIAL maps it so
+	# the force-exit chord can reach `tui.vtinput`. Ctrl is not reported here
+	# (the scan code is the same), so the key layer cannot tell them apart.
+	"E": "pause",
 }
 
 # A key this layer ignores on purpose. It never leaves the module: `read_key()`

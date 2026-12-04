@@ -26,6 +26,14 @@ backing file in `$VISUAL`/`$EDITOR`, and `ESC` leaves. The `HISTORY` and
 `build_parser()` gets real argument rows (read in an isolated subprocess, cached
 per source revision); other scripts fall back to their docstring usage line.
 
+With `Inline scripts` / `TUI scripts: use embedded terminal` enabled in
+`OPTIONS`, a run stays in the launcher: the command gets a real pseudo-terminal
+and is streamed live in the right pane, keys are forwarded to it, and `PAUSE` or
+`Ctrl-Q` kills the process tree. After the child exits, arrows/PgUp/PgDn/Home/
+End review the retained screen; the scrollback cap is set in `OPTIONS`. A start
+failure shows the transport error with a `Run in shell` button, and the pane
+needs the optional pywinpty/pyte packages above.
+
 ### Layout
 
 - `catro-scripts.bat`, `catro-scripts.sh`, `cs` and `list.py` are the only
@@ -36,6 +44,8 @@ per source revision); other scripts fall back to their docstring usage line.
 - `tui/` is the single presentation library.
 
 Scripts are standard-library first. A few use optional packages (Pillow, pydub, piexif, decord, ffmpeg, git-filter-repo); `catro-scripts installdeps` installs the Python ones, and each script names what it needs in its own help.
+
+The embedded terminal (issue #112) adds two optional packages: **pywinpty** (MIT) for the Windows pseudo-terminal transport and **pyte** (LGPL-3.0, used unmodified as a library - never vendored) for the VT screen model. See [`NOTICE`](NOTICE) for attribution and licenses.
 
 ## Help
 

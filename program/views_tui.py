@@ -18,23 +18,27 @@ Keys:
 	LEFT		back out of the right pane (never quits)
 	H		toggle the help page for the focused item
 	E		edit the backing file in micro/nano/vim (or [tui] editor)
-	ESC		back out of a pane, or leave the launcher; returns from output
+	ESC		back out of a pane, or leave the launcher (forwarded to a child)
 	Q		leave the launcher (except while a text field is editing)
 	TAB		switch panes
-	UP/DOWN/PgUp/PgDn/HOME/END  scroll the captured output after a run
+	UP/DOWN/PgUp/PgDn/HOME/END  scroll the embedded pane after a child exits
 
 The `[tui] inline_terminal` / `tui_terminal` options switch a run from "leave
-the launcher and exit to the shell" to "capture the output and paint it in the
-right pane", matched to whether the script imports `tui`.
+the launcher and exit to the shell" to "run it on a real pseudo-terminal in the
+right pane", matched to whether the script imports `tui`. Embedded runs always
+stream: keys are forwarded to the child, the VT screen is repainted every
+frame, and PAUSE or Ctrl-Q kills the child's tree. A start failure shows the
+transport error with a "Run in shell" button instead.
 
 Options and history panes read and write `config.ini` through `tui.config`;
 the options Theme control writes `theme.ini` through `tui.theme_engine`.
 Returning `None` means "leave with status 0"; a `("run", kind, id, argv)` tuple
 is the selection the launcher hands to `program.dispatch`, carrying the argv the
-args screen's checks and fields describe.
+args screen's checks and fields describe. `("shell-run", ...)` is the embedded
+pane's exit-to-shell button: the launcher leaves the TUI and runs it directly.
 
 The frame lives in `program.tui_paint`, the panes in `tui_browse`,
-`tui_options`, `tui_args` and `tui_output`, and their shared state in
+`tui_options`, `tui_args` and `tui_stream`, and their shared state in
 `tui_state`; this module owns the fullscreen loop and the `handle()` dispatch.
 """
 
@@ -58,9 +62,8 @@ from program.tui_options import (LOOKS, _cycle_text, _options_key,
 								 _options_press, _options_reset,
 								 _options_rows, _options_rows_body,
 								 _options_save)
-from program.tui_output import (_embedded, _embedded_run, _item_for,
-								_output_body, _output_key, _output_offset,
-								_output_rows)
+from program.tui_stream import (FRAME_PAUSE as _FRAME_PAUSE,
+								_stream_key, _stream_run)
 from program.tui_paint import (FOOTER, LEFT_MAX, LEFT_MIN, MIN_HEIGHT,
 							   MIN_WIDTH, _ANSI, _background, _blit, _entries,
 							   _left_sections, _paint_left, _paint_panel,
@@ -76,6 +79,10 @@ from tui import config
 def handle(state, key):
 	"""Apply one key token; returns a run/edit tuple, `quit`, or None."""
 	_ensure(state)
+	# The live pane owns every key first: Ctrl-C, ESC, Q and the movement
+	# tokens are forwarded to the child, and only the kill chords stay local.
+	if state.get("mode") == "stream":
+		return _stream_key(state, key)
 	if key == "ctrl-c":
 		return "quit"
 	event = tui.mouse.parse_token(key)
@@ -98,8 +105,6 @@ def handle(state, key):
 		return None
 
 	mode = state.get("mode", "browse")
-	if mode == "output":
-		return _output_key(state, key)
 	if mode == "options":
 		return _options_key(state, key)
 	if mode == "args":
@@ -163,25 +168,36 @@ def fullscreen(records, actions, cap=None):
 		"saved": None,
 		"args": None,
 		"options": None,
-		"output": None,
+		"stream": None,
 	}
 	result = None
 	with tui.Screen() as screen, tui.keys.raw_mode(), \
 			tui.mouse.reporting(screen.stream):
 		while True:
 			draw(screen, state, cap)
-			# One frame consumes the whole backlog: a held arrow repeats into
-			# the buffer, and coalesce() keeps the latest step per axis so the
-			# cursor stops where the user let go instead of replaying it.
-			batch = tui.keys.drain(lambda: tui.keys.read_key(timeout=0),
-								   first=tui.keys.read_key())
+			session = (state.get("stream") or {}).get("session")
+			if state.get("mode") == "stream" and session is not None:
+				# Char-forward: a live pane reads one key at a time and never
+				# coalesces or replays a burst into the child. The timeout keeps
+				# the frame loop painting while the child writes (or while the
+				# review pane waits for the child's exit to be noticed).
+				key = tui.keys.read_key(timeout=_FRAME_PAUSE)
+				batch = [] if key is None else [key]
+			else:
+				# One frame consumes the whole backlog: a held arrow repeats into
+				# the buffer, and coalesce() keeps the latest step per axis so the
+				# cursor stops where the user let go instead of replaying it.
+				batch = tui.keys.drain(lambda: tui.keys.read_key(timeout=0),
+									   first=tui.keys.read_key())
 			for key in batch:
 				result = handle(state, key)
 				if result == "quit":
 					_print_history(cap)
 					return None
 				if isinstance(result, tuple):
-					if _embedded_run(state, result):
+					if result[0] == "shell-run":
+						break
+					if _stream_run(state, result):
 						result = None
 						cap = tui.detect()
 						continue

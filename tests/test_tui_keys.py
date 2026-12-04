@@ -314,6 +314,12 @@ class WindowsKeyTests(unittest.TestCase):
 		self.assertEqual(self.read(b"\x00", b"H"), "up")
 		self.assertEqual(self.read(b"\xe0", b"P"), "down")
 
+	def test_windows_pause_scan_code_is_a_token(self):
+		# Pause used to fall through the table and be dropped, so the force-exit
+		# chord could never be pressed. It is the same scan code with or without
+		# Ctrl; Ctrl-Break is a console control event and never arrives here.
+		self.assertEqual(self.read(b"\x00", b"E"), "pause")
+
 	def test_windows_vt_digits_reach_the_same_table(self):
 		self.assertEqual(self.read(b"\x1b", b"[", b"6", b"~"), "pagedown")
 
