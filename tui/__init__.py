@@ -29,6 +29,7 @@ Layout:
 	widgetkit widget base, clipping panel, focus styling, small-terminal fallback
 	widgets   buttons, fields, list, scrollbar (re-exports widgetkit)
 	progress  Spinner, ProgressBar, LiveRegion
+	output    captured child output reduced to plain lines
 	pager     paged output
 	hyperlink OSC 8 clickable links (wrap/supported/paint/is_openable)
 	loop      FrameLoop, ScreensaverHost
@@ -44,7 +45,7 @@ Usage:
 	from tui import caps, palette, table
 """
 
-from . import canvas, caps, chrome, chrome_controls, chrome_panels, color_levels, color_math, colorpicker, colorpicker_panel, config, hyperlink, keys, loop, mouse, overwrite, palette, pager, progress, prompts, screen, sgr, table, table_glyphs, text, widgetkit, widgets
+from . import canvas, caps, chrome, chrome_controls, chrome_panels, color_levels, color_math, colorpicker, colorpicker_panel, config, hyperlink, keys, loop, mouse, output, overwrite, palette, pager, progress, prompts, screen, sgr, table, table_glyphs, text, widgetkit, widgets
 from .caps import Capabilities, detect, init_ansi, require_tty
 from .chrome import (button, field, fill, header, menu, panel, rule, scrollbar,
 					 status, status_panel)
@@ -68,7 +69,7 @@ from .widgets import (Button, CheckField, Clip, ListBox, Panel,
 __all__ = [
 	"canvas", "caps", "chrome", "chrome_controls", "chrome_panels",
 	"color_levels", "color_math", "colorpicker", "config", "keys", "loop",
-	"hyperlink", "mouse", "overwrite", "palette", "pager", "progress",
+	"hyperlink", "mouse", "output", "overwrite", "palette", "pager", "progress",
 	"prompts", "screen", "table", "table_glyphs", "text", "widgetkit",
 	"widgets",
 	"Capabilities", "detect", "init_ansi", "require_tty",
