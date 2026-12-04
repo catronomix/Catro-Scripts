@@ -219,8 +219,6 @@ class ScrollbackOptionTests(unittest.TestCase):
 		for token in ("5", "0", "0", "0"):
 			control.key(token)
 		control.key("enter")          # commit the draft
-		control.key("right")          # focus Save
-		self.assertEqual(control.key("enter"), "save")
 		self.assertTrue(control.save())
 		self.assertEqual(config.get("tui", "scrollback"), "5000")
 		self.assertEqual(stream_options.scrollback(), 5000)
@@ -229,6 +227,9 @@ class ScrollbackOptionTests(unittest.TestCase):
 		control.revert()
 		self.assertEqual(control.value, 5000)
 		self.assertEqual(config.get("tui", "scrollback"), "5000")
+		# The cancel target moved with the revert: a later Esc restores 5000,
+		# not the stale draft editing began from.
+		self.assertEqual(control.field._original, "5000")
 
 	def test_an_out_of_range_value_is_not_saved(self):
 		control = stream_options.ScrollbackControl()
@@ -245,15 +246,10 @@ class ScrollbackOptionTests(unittest.TestCase):
 			self.assertFalse(control.save(), value)
 		self.assertFalse(self.file.exists())
 
-	def test_the_control_draws_its_label_value_and_buttons(self):
+	def test_the_control_is_a_label_and_field_without_buttons(self):
 		control = stream_options.ScrollbackControl(value=4000)
-		target = Canvas(46, 1, stream=_Stream())
-		offsets = control.draw(target, 0, 0)
-		line = target.region(0, 0, 46, 1)[0]
-		self.assertIn(stream_options.LABEL, line)
-		self.assertIn("4000", line)
-		self.assertIn("Save", line)
-		self.assertEqual(len(offsets), 2)
+		self.assertFalse(hasattr(control, "buttons"))
+		self.assertEqual(control.field.value, "4000")
 
 
 class _Stream:
