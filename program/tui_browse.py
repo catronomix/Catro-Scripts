@@ -244,6 +244,8 @@ def _move(state, delta):
 	count = len(state["items"])
 	state["focus"] = (state["focus"] + delta) % count
 	state["args"] = None
+	# A moved focus scrolls its frame back into view.
+	state["scroll_follow"] = {}
 
 
 def _move_history(state, step):
@@ -252,6 +254,7 @@ def _move_history(state, step):
 		return
 	state["history_focus"] = (state["history_focus"] + step) % len(
 		state["history"])
+	state["history_follow"] = True
 
 
 def _activate(state, direct=False):
@@ -329,13 +332,10 @@ def _browse_key(state, key):
 		elif state.get("mode") == "history" and state["history"]:
 			_move_history(state, 1 if key == "down" else -1)
 		return None
-	if key == "home":
+	if key in ("home", "end"):
 		if pane == "left":
-			state["focus"] = 0
-		return None
-	if key == "end":
-		if pane == "left":
-			state["focus"] = len(state["items"]) - 1
+			state["focus"] = 0 if key == "home" else len(state["items"]) - 1
+			state["scroll_follow"] = {}
 		return None
 	if key in ("tab", "shift-tab"):
 		state["pane"] = "right" if pane == "left" else "left"

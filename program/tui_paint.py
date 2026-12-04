@@ -130,19 +130,26 @@ def _paint_left(canvas, state, width, top, height, cap):
 		bottom -= heights[frame]
 		positions.insert(0, bottom)
 	scrolls = state.setdefault("scroll", {})
+	follow = state.setdefault("scroll_follow", {})
+	frames = {}
 	state["left_hits"] = {}
 	for section, frame_height, y in zip(sections, heights, positions):
 		interior = max(0, frame_height - 2)
 		offset = scrolls.get(section["title"], 0)
 		focused = [row for row, owner in enumerate(section["owners"])
 				   if owner is not None and owner == state["focus"]]
-		if focused:
+		# A wheel notch scrolls the frame under the pointer and stops the
+		# viewport from snapping back to the focused row; any later movement
+		# of the focus resumes the chase.
+		if focused and follow.get(section["title"], True):
 			if focused[0] < offset:
 				offset = focused[0]
 			elif focused[0] >= offset + interior:
 				offset = focused[0] - interior + 1
 		offset = max(0, min(offset, max(0, len(section["body"]) - interior)))
 		scrolls[section["title"]] = offset
+		frames[section["title"]] = (y, y + frame_height, interior,
+									len(section["body"]))
 		window = section["body"][offset:offset + interior]
 		window += [""] * (interior - len(window))
 		lines = tui.panel(section["title"], window, width=width, cap=cap,
@@ -155,6 +162,7 @@ def _paint_left(canvas, state, width, top, height, cap):
 		for row, owner in enumerate(section["owners"][offset:offset + interior]):
 			if owner is not None:
 				state["left_hits"][y + 1 + row] = owner
+	state["left_frames"] = frames
 
 
 def _blit(canvas, x, y, text, limit=None):
@@ -280,12 +288,25 @@ def _paint_right(canvas, state, x, y, width, height, cap):
 		return
 	if mode == "history":
 		rows = _history_rows(state, width, cap)
-		panel = tui.panel("HISTORY", rows, width=width, cap=cap,
+		interior = max(0, height - 2)
+		scroll = state.get("history_scroll", 0)
+		focus = state.get("history_focus", 0)
+		# The wheel scrolls the pane; moving the selection resumes the chase.
+		if state.get("history_follow", True):
+			if focus < scroll:
+				scroll = focus
+			elif focus >= scroll + interior:
+				scroll = focus - interior + 1
+		scroll = max(0, min(scroll, max(0, len(rows) - interior)))
+		state["history_scroll"] = scroll
+		window = rows[scroll:scroll + interior]
+		panel = tui.panel("HISTORY", window, width=width, cap=cap,
 						  active=active).splitlines()
 		for offset, line in enumerate(panel[:height]):
 			_blit(canvas, x, y + offset, line, width)
-		for index, offset in enumerate(range(1, min(len(rows), height - 1) + 1)):
-			state["right_hits"][y + offset] = index
+		for index, offset in enumerate(range(1, len(window) + 1)):
+			if scroll + index < len(state["history"]):
+				state["right_hits"][y + offset] = scroll + index
 		return
 	if mode == "args" and item["kind"] in ("script", "action"):
 		rows = _args_rows_body(state, width, cap)

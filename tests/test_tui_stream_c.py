@@ -368,7 +368,7 @@ class LauncherPolishTests(unittest.TestCase):
 		self.assertIsNone(result)
 		self.assertEqual(state["mode"], "browse")
 		self.assertEqual(state["pane"], "left")
-		self.assertEqual(state["focus"], 1)
+		self.assertEqual(state["focus"], 0, "the wheel never selects a row")
 
 	def test_the_held_marker_is_double_only_while_the_right_pane_owns_focus(self):
 		cap = _cap()

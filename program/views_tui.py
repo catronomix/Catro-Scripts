@@ -23,7 +23,8 @@ Keys:
 	Q		leave the launcher (except while a text field is editing)
 	TAB		switch panes
 	UP/DOWN/PgUp/PgDn/HOME/END  scroll the embedded pane after a child exits
-	MOUSE		hover shades a row, press selects/activates, wheel scrolls only;
+	MOUSE		hover shades a row, press selects/activates; the wheel only
+			scrolls the frame under the pointer and never moves the focus;
 			inside the embedded pane the event goes to a child that enabled
 			mouse reporting
 
@@ -59,14 +60,15 @@ from program.tui_browse import (_ARG, _TUI_IMPORT, _action_item, _activate,
 								_arg_spec, _arguments, _back, _browse_key,
 								_browse_rows, _field_hint, _help_rows,
 								_history_key, _history_rows, _ink, _item_args,
-								_leave_pane, _move, _move_history, _row,
+								_leave_pane, _move, _row,
 								_runs_immediately, _script_item,
 								_special_item, _usage, _uses_tui, build_items)
 from program.tui_options import (LOOKS, _cycle_text, _options_key,
 								 _options_press, _options_reset,
 								 _options_rows, _options_rows_body,
 								 _options_save)
-from program.tui_stream import (FRAME_PAUSE as _FRAME_PAUSE, _stream_key,
+from program.tui_stream import (FRAME_PAUSE as _FRAME_PAUSE,
+								_scroll as _stream_scroll, _stream_key,
 								_stream_mouse, _stream_run)
 from program.tui_paint import (FOOTER, LEFT_MAX, LEFT_MIN, MIN_HEIGHT,
 							   MIN_WIDTH, _ANSI, _background, _blit, _entries,
@@ -157,18 +159,26 @@ def _mouse(state, event):
 						  if inside else None)
 		return None
 	if kind in ("wheel-up", "wheel-down"):
+		# A wheel notch only scrolls the container under the pointer: it never
+		# moves the focus or the history selection, so nothing is selected,
+		# activated or run by scrolling (#132).
 		step = -1 if kind == "wheel-up" else 1
 		if x < state.get("left_width", 0):
-			_move(state, step)
+			_wheel_left(state, y, step)
 		elif state.get("help"):
 			state["help_scroll"] = max(0, state["help_scroll"] + step * 3)
 		elif state.get("mode") == "history":
-			_move_history(state, step)
-		elif state.get("mode") == "options":
-			options = state.get("options")
-			if options:
-				options["focus"] = (options["focus"] + step) % len(
-					options["rows"])
+			state["history_follow"] = False
+			state["history_scroll"] = max(
+				0, state.get("history_scroll", 0) + step)
+		else:
+			# A finished console keeps its screen for review; a live child
+			# that did not ask for mouse reports follows its own tail.
+			info = state.get("stream") or {}
+			session = info.get("session")
+			if session is not None and not session.alive:
+				_stream_scroll(info, session,
+							   "down" if step > 0 else "up")
 		return None
 	if kind not in ("press", "double"):
 		return None
@@ -178,6 +188,7 @@ def _mouse(state, event):
 			return None
 		state["focus"] = owner
 		state["pane"] = "left"
+		state["scroll_follow"] = {}
 		return _activate(state)
 	for widget, row in state.get("right_widgets", []):
 		if widget.hit_test(x, y):
@@ -185,11 +196,27 @@ def _mouse(state, event):
 	hit = state.get("right_hits", {}).get(y)
 	if hit is not None and state.get("mode") == "history":
 		state["history_focus"] = hit
+		state["history_follow"] = True
 		state["pane"] = "right"
 		kind_name, name = _split_token(state["history"][hit])
 		if kind_name in ("script", "action"):
 			return ("run", kind_name, name, [])
 	return None
+
+
+def _wheel_left(state, y, step):
+	"""Scroll the left frame under row `y`; never move the focus."""
+	frames = state.get("left_frames") or {}
+	scrolls = state.setdefault("scroll", {})
+	follow = state.setdefault("scroll_follow", {})
+	for title, (top, bottom, interior, count) in frames.items():
+		if not top <= y < bottom:
+			continue
+		offset = scrolls.get(title, 0) + step
+		scrolls[title] = max(0, min(offset, max(0, count - interior)))
+		# The viewport stays where the wheel left it until the focus moves.
+		follow[title] = False
+		return
 
 
 def _typing(state):
