@@ -16,10 +16,13 @@ notch to an embedded pane instead of inventing its own mouse protocol.
 
 `decode()` is pure and total: one SGR sequence in, one
 `(kind, x, y, modifiers)` out, or `None` for anything else. Kinds are `press`,
-`double`, `release`, `drag`, `move` and the four `wheel-*` names; `x`/`y` are
-0-based cells and `modifiers` names the held `shift`/`alt`/`ctrl`. `token()` /
-`parse_token()` carry that event in the `mouse:...` form `tui.keys` emits, and
-are total: a malformed value is the empty string / `None`, never an exception.
+`press-right`, `double`, `release`, `drag`, `move` and the four `wheel-*`
+names; `x`/`y` are 0-based cells and `modifiers` names the held
+`shift`/`alt`/`ctrl`. The right button is its own kind so a host can treat it
+as the selection-only gesture it is (the launcher does); `encode()` maps it
+back to button code 2. `token()` / `parse_token()` carry that event in the
+`mouse:...` form `tui.keys` emits, and are total: a malformed value is the
+empty string / `None`, never an exception.
 
 Windows: `enable()` tries to turn on VT input through `ctypes` (imported inside
 the function, so no platform module at import time); a console that refuses it
@@ -35,6 +38,7 @@ from contextlib import contextmanager
 DISABLE = "\033[?1006l\033[?1003l\033[?1002l\033[?1000l"
 
 PRESS = "press"
+PRESS_RIGHT = "press-right"
 DOUBLE = "double"
 RELEASE = "release"
 DRAG = "drag"
@@ -116,6 +120,9 @@ def kind(code, final="M"):
 		return _WHEELS[code & 3]
 	if code & _MOTION:
 		return MOVE if code & 3 == 3 else DRAG
+	if final == "M" and code & 3 == 2:
+		# Button 2 is the right button; it selects without activating.
+		return PRESS_RIGHT
 	return PRESS if final == "M" else RELEASE
 
 def token(event):
@@ -147,7 +154,8 @@ def parse_token(value):
 	except ValueError:
 		return None
 	modifiers = tuple(filter(None, parts[3].split(","))) if len(parts) == 4 else ()
-	if (parts[0] not in (PRESS, DOUBLE, RELEASE, DRAG, MOVE) + _WHEELS
+	if (parts[0] not in (PRESS, PRESS_RIGHT, DOUBLE, RELEASE, DRAG, MOVE)
+			+ _WHEELS
 			or not set(modifiers) <= {"shift", "alt", "ctrl"}):
 		return None
 	return (parts[0], x, y, modifiers)
@@ -170,6 +178,8 @@ def encode(event):
 		return ""
 	if name in _WHEELS:
 		code = _WHEEL + _WHEELS.index(name)
+	elif name == PRESS_RIGHT:
+		code = 2
 	elif name in (PRESS, DOUBLE):
 		code = 0
 	elif name == RELEASE:

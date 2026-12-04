@@ -81,6 +81,13 @@ class DecodeTests(unittest.TestCase):
 		self.assertEqual(mouse.decode(sgr(32, 5, 2))[0], "drag")
 		self.assertEqual(mouse.decode(sgr(35, 5, 2))[0], "move")
 
+	def test_the_right_button_is_its_own_selection_only_kind(self):
+		event = mouse.decode(sgr(2, 3, 7))
+		self.assertEqual(event, ("press-right", 2, 6, ()))
+		self.assertEqual(mouse.token(event), "mouse:press-right:2:6")
+		self.assertEqual(mouse.parse_token(mouse.token(event)), event)
+		self.assertEqual(mouse.decode(mouse.encode(event)), event)
+
 	def test_modifiers_are_named(self):
 		self.assertEqual(mouse.decode(sgr(4))[3], ("shift",))
 		self.assertEqual(mouse.decode(sgr(8))[3], ("alt",))
