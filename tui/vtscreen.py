@@ -19,6 +19,10 @@ Byte input is decoded through one incremental UTF-8 decoder, so a multi-byte
 glyph split across two `pump()` chunks still renders. `lines()` exposes the
 retained history plus the visible grid, and `blit(..., offset=...)` paints a
 line viewport into it, so the launcher pane can tail-follow and scroll back.
+`mouse_reporting`/`mouse_sgr` read the child's own `?1000`/`?1002`/`?1003` and
+`?1006` modes from the pyte screen, so the host only forwards mouse input to a
+child that asked for it. `blit(..., level=...)` degrades a child's truecolor
+cells to the nearest 256/16 code on a terminal that cannot show them.
 
 Usage:
 	vt = VTScreen(80, 24)
@@ -31,8 +35,15 @@ from collections import defaultdict, deque
 
 import pyte
 
+from .color_levels import _sgr as _level_sgr
+
 # Alt-screen private modes, as pyte parses them before shifting.
 _ALT_MODES = frozenset((47, 1047, 1049))
+
+# Private mouse modes: button tracking (1000), button-drag (1002) and any-event
+# motion (1003). pyte shifts every private mode left by five bits.
+_MOUSE_MODES = frozenset((1000, 1002, 1003))
+_SGR_ENCODING = 1006
 
 _FG_NAMES = {
 	"black": 30, "red": 31, "green": 32, "brown": 33,
@@ -68,6 +79,17 @@ class VTScreen:
 		return self.screen.alt
 
 	@property
+	def mouse_reporting(self):
+		"""True when the child asked its terminal for mouse events."""
+		modes = self.screen.mode
+		return any((mode << 5) in modes for mode in _MOUSE_MODES)
+
+	@property
+	def mouse_sgr(self):
+		"""True when the child wants mouse events in SGR encoding (`?1006`)."""
+		return self.mouse_reporting and (_SGR_ENCODING << 5) in self.screen.mode
+
+	@property
 	def total(self):
 		"""Retained lines: the scrollback history followed by the visible grid."""
 		return len(self.lines())
@@ -86,11 +108,14 @@ class VTScreen:
 			return None
 		return cursor.x, cursor.y
 
-	def blit(self, canvas, x=0, y=0, width=None, height=None, offset=None):
+	def blit(self, canvas, x=0, y=0, width=None, height=None, offset=None,
+			 level="true"):
 		"""Paint a grid or history viewport into a Canvas region.
 
 		`offset` is the first retained line to show (None follows the tail of
-		the visible grid); both sides are clipped to the target region.
+		the visible grid); both sides are clipped to the target region. `level`
+		is the host colour level: a child's truecolor cell degrades to the
+		nearest 256/16 code when the terminal cannot show it.
 		"""
 		screen = self.screen
 		width = screen.columns if width is None else width
@@ -106,7 +131,8 @@ class VTScreen:
 		for row, line in enumerate(rows):
 			for column in range(width):
 				cell = line[column]
-				canvas.draw_char(x + column, y + row, cell.data, _sgr(cell))
+				canvas.draw_char(x + column, y + row, cell.data,
+								 _sgr(cell, level))
 
 
 class _Screen(pyte.HistoryScreen):
@@ -146,31 +172,41 @@ class _Screen(pyte.HistoryScreen):
 		self.dirty.update(range(self.lines))
 
 
-def _sgr(cell):
-	"""The raw ANSI string for one pyte cell, or None for the default look."""
-	codes = []
-	fg = _colour(cell.fg, _FG_NAMES, 38)
-	bg = _colour(cell.bg, _BG_NAMES, 48)
+def _sgr(cell, level="true"):
+	"""The raw ANSI string for one pyte cell, or None for the default look.
+
+	`level` is the host colour level ("true", "256", "16" or "none"); a
+	truecolor string resolution degrades to the nearest code at the lower
+	levels instead of being emitted into a terminal that cannot parse it.
+	"""
+	if level == "none":
+		return None
+	parts = []
+	fg = _colour(cell.fg, _FG_NAMES, 38, level)
+	bg = _colour(cell.bg, _BG_NAMES, 48, level)
 	if fg:
-		codes.append(fg)
+		parts.append(fg)
 	if bg:
-		codes.append(bg)
+		parts.append(bg)
+	attributes = []
 	for flag, code in (("bold", 1), ("italics", 3), ("underscore", 4),
 					   ("blink", 5), ("reverse", 7), ("strikethrough", 9)):
 		if getattr(cell, flag, False):
-			codes.append(str(code))
-	if not codes:
-		return None
-	return "\033[" + ";".join(codes) + "m"
+			attributes.append(str(code))
+	if attributes:
+		parts.append("\033[" + ";".join(attributes) + "m")
+	return "".join(parts) or None
 
 
-def _colour(name, names, extended):
+def _colour(name, names, extended, level="true"):
 	if not name or name == "default":
 		return None
 	if name in names:
-		return str(names[name])
+		return "\033[{}m".format(names[name])
 	value = str(name).lstrip("#")
 	if len(value) != 6 or not all(char in "0123456789abcdefABCDEF" for char in value):
 		return None
 	red, green, blue = (int(value[at:at + 2], 16) for at in (0, 2, 4))
-	return "{};2;{};{};{}".format(extended, red, green, blue)
+	if level == "true":
+		return "\033[{};2;{};{};{}m".format(extended, red, green, blue)
+	return _level_sgr((red, green, blue), level, background=extended == 48)

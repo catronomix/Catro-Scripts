@@ -6,7 +6,13 @@ SGR mouse reporting (`\\x1b[?1006h`) plus its decoder. `enable()` writes the mod
 sequences only to an injected stream and only when that stream is a tty; a write
 that fails returns False and leaves reporting disarmed, so `disable()` cannot
 claim to have restored a mode that never went on. `disable()` undoes them, is
-safe twice and never raises. Import is inert.
+safe twice and never raises. Import is inert. With `drag=True` the any-event
+mode (`\\x1b[?1003h`) is on too, so bare motion (hover) arrives as `move`, not
+only as a drag; `drag=False` leaves motion off.
+
+`encode()` is the inverse of `decode()`: one decoded event back to the SGR
+sequence a child would receive, so the launcher can forward a press or a wheel
+notch to an embedded pane instead of inventing its own mouse protocol.
 
 `decode()` is pure and total: one SGR sequence in, one
 `(kind, x, y, modifiers)` out, or `None` for anything else. Kinds are `press`,
@@ -26,7 +32,7 @@ import os
 import sys
 from contextlib import contextmanager
 
-DISABLE = "\033[?1006l\033[?1002l\033[?1000l"
+DISABLE = "\033[?1006l\033[?1003l\033[?1002l\033[?1000l"
 
 PRESS = "press"
 DOUBLE = "double"
@@ -55,7 +61,8 @@ def enable(stream=None, *, drag=True):
 	if _active is stream:
 		return True
 	_enable_windows_vt()
-	codes = "\033[?1000h" + ("\033[?1002h" if drag else "") + "\033[?1006h"
+	codes = ("\033[?1000h" + ("\033[?1002h\033[?1003h" if drag else "")
+			 + "\033[?1006h")
 	if not _write(stream, codes):
 		# The mode bytes never reached the terminal, so VT input must not stay
 		# on behind the caller's back.
@@ -144,6 +151,43 @@ def parse_token(value):
 			or not set(modifiers) <= {"shift", "alt", "ctrl"}):
 		return None
 	return (parts[0], x, y, modifiers)
+
+def encode(event):
+	"""The SGR sequence for one decoded event, else `""`.
+
+	`token()` and `encode()` are the two directions the launcher needs: a
+	`mouse:...` token arrives from the host keyboard, `parse_token()` reads it
+	back into an event, and `encode()` writes the sequence a child that has
+	enabled mouse reporting expects on its stdin. SGR has no double-click bit,
+	so a `double` event is sent as its single press and the child's own click
+	tracker still pairs the two presses.
+	"""
+	if not event:
+		return ""
+	try:
+		name, x, y, modifiers = event
+	except (TypeError, ValueError):
+		return ""
+	if name in _WHEELS:
+		code = _WHEEL + _WHEELS.index(name)
+	elif name in (PRESS, DOUBLE):
+		code = 0
+	elif name == RELEASE:
+		code = 0
+	elif name == DRAG:
+		code = _MOTION
+	elif name == MOVE:
+		code = _MOTION | 3
+	else:
+		return ""
+	for bit, modifier in _MODIFIERS:
+		if modifier in modifiers:
+			code |= bit
+	final = "m" if name == RELEASE else "M"
+	try:
+		return "\x1b[<{};{};{}{}".format(code, int(x) + 1, int(y) + 1, final)
+	except (TypeError, ValueError):
+		return ""
 
 def _enable_windows_vt():
 	"""Best-effort VT input on a Windows console; silent when unavailable."""

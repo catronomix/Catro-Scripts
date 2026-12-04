@@ -270,6 +270,15 @@ class DrainTests(unittest.TestCase):
 		drained = self.drain(["down", "enter", "down"])
 		self.assertEqual(drained, ["enter", "down"])
 
+	def test_pointer_motion_collapses_to_the_latest_position(self):
+		drained = self.drain(["mouse:move:1:1", "mouse:move:2:2",
+							  "mouse:move:3:3"])
+		self.assertEqual(drained, ["mouse:move:3:3"])
+		# A click is not motion, so it keeps its place next to the last move.
+		drained = self.drain(["mouse:move:1:1", "mouse:press:1:1",
+							  "mouse:move:2:2"])
+		self.assertEqual(drained, ["mouse:press:1:1", "mouse:move:2:2"])
+
 	def test_a_reader_that_never_empties_is_bounded(self):
 		self.assertEqual(len(keys.drain(lambda: "x", max_reads=3)), 3)
 

@@ -13,6 +13,7 @@ start-failure exit-to-shell button, resize propagation and the scrollback
 control mounted in the options pane.
 """
 
+import re
 import sys
 import tempfile
 import unittest
@@ -30,7 +31,7 @@ from support import module_isolation  # noqa: E402  (test helper)
 setUpModule, tearDownModule = module_isolation()
 
 import tui  # noqa: E402
-from program import stream, tui_options, tui_stream  # noqa: E402
+from program import stream, tui_options, tui_paint, tui_stream, views_tui  # noqa: E402
 from tui import config, vtscreen, vtinput  # noqa: E402
 from tui.canvas import Canvas  # noqa: E402
 
@@ -92,10 +93,16 @@ class RecordedSession:
 class FakeScreen:
 	def __init__(self, width=100, height=30):
 		self._size = (width, height)
+		self._seen = self._size
 		self.text = []
 
 	def size(self):
 		return self._size
+
+	def poll_resize(self):
+		changed = self._size != self._seen
+		self._seen = self._size
+		return changed
 
 	def write(self, text):
 		self.text.append(text)
@@ -107,6 +114,13 @@ class FakeScreen:
 def _cap():
 	return tui.Capabilities(level="16", unicode=True, width=100,
 						   isatty=True, plain=False, reason="test")
+
+
+_ANSI = re.compile("\x1b\\[[0-9;]*m")
+
+
+def _plain(text):
+	return _ANSI.sub("", text)
 
 
 def _state(item_id="child"):
@@ -260,6 +274,121 @@ class StreamKeyTests(unittest.TestCase):
 		_draw(self.state)
 		self.assertEqual(self.session.sizes[-1], (66, 21))
 		self.assertEqual(len(self.session.sizes), 2)
+
+
+class MousePaneTests(unittest.TestCase):
+	"""#116: only an opted-in child gets mouse input, in panel coordinates."""
+
+	def setUp(self):
+		self.folder = tempfile.TemporaryDirectory()
+		self.addCleanup(self.folder.cleanup)
+		previous = config.CONFIG_FILE
+		config.CONFIG_FILE = Path(self.folder.name) / "config.ini"
+		self.addCleanup(setattr, config, "CONFIG_FILE", previous)
+		config.set("tui", "inline_terminal", "1")
+		session = RecordedSession()
+		state = _state()
+		with mock.patch.object(tui_stream.stream, "Session",
+							   return_value=session), \
+				mock.patch.object(tui_stream.dispatch, "command",
+								  return_value=["child"]):
+			tui_stream._stream_run(state, ("run", "script", "child", []))
+		self.session = session
+		self.state = state
+
+	def enable_reporting(self):
+		self.session.chunks.append(b"\x1b[?1000h\x1b[?1006h")
+		_draw(self.state)
+
+	def test_a_mouse_event_inside_the_grid_reaches_the_child(self):
+		self.enable_reporting()
+		self.assertTrue(tui_stream._stream_mouse(
+			self.state, ("press", 32, 4, ())))
+		self.assertEqual(self.session.written, [b"\x1b[<0;2;2M"])
+		self.assertTrue(tui_stream._stream_mouse(
+			self.state, ("wheel-up", 40, 6, ())))
+		self.assertEqual(self.session.written[-1], b"\x1b[<64;10;4M")
+
+	def test_a_child_that_did_not_opt_in_and_the_outside_stay_chrome(self):
+		_draw(self.state)
+		self.assertFalse(tui_stream._stream_mouse(
+			self.state, ("press", 32, 4, ())))
+		self.enable_reporting()
+		self.assertFalse(tui_stream._stream_mouse(
+			self.state, ("press", 5, 4, ())))
+		self.assertFalse(tui_stream._stream_mouse(
+			self.state, ("press", 32, 29, ())))
+		self.assertEqual(self.session.written, [])
+
+	def test_a_chrome_click_still_activates_while_streaming(self):
+		self.enable_reporting()
+		self.state["left_hits"] = {5: 0}
+		self.state["left_width"] = 30
+		self.assertIsNone(views_tui.handle(self.state, "mouse:press:5:5"))
+
+
+class LauncherPolishTests(unittest.TestCase):
+	"""#117 hover, #118 held marker and #119 resize on the launcher frame."""
+
+	def test_a_hovered_row_carries_the_shaded_ground(self):
+		cap = _cap()
+		state = _state()
+		state["items"].append(dict(state["items"][0], id="other",
+								   label="other"))
+		state["focus"] = 1
+		entries = tui_paint._entries(state["items"])[0][1]
+		normal, _ = tui_paint._section_rows(state, entries, 24, cap, True)
+		state["hover"] = 0
+		hovered, _ = tui_paint._section_rows(state, entries, 24, cap, True)
+		self.assertNotEqual(normal[0], hovered[0])
+		self.assertIn(tui.palette.prefix(bg="bg-stripe", fg="fg", cap=cap),
+					  hovered[0])
+		self.assertIn("  child", _plain(hovered[0]))
+		self.assertIn("> other", _plain(hovered[1]))
+
+	def test_hover_shades_the_row_without_moving_the_marker_or_focus(self):
+		state = _state()
+		state["focus"] = 0
+		state["left_width"] = 20
+		state["left_hits"] = {4: 0}
+		views_tui._mouse(state, ("move", 3, 4, ()))
+		self.assertEqual(state["hover"], 0)
+		self.assertEqual(state["focus"], 0)
+		views_tui._mouse(state, ("move", 40, 4, ()))
+		self.assertIsNone(state["hover"])
+		self.assertEqual(state["focus"], 0)
+
+	def test_wheel_scrolls_without_activating(self):
+		state = _state()
+		state["items"].append(dict(state["items"][0], id="other",
+								   label="other"))
+		state["left_width"] = 20
+		result = views_tui.handle(state, "mouse:wheel-down:3:4")
+		self.assertIsNone(result)
+		self.assertEqual(state["mode"], "browse")
+		self.assertEqual(state["pane"], "left")
+		self.assertEqual(state["focus"], 1)
+
+	def test_the_held_marker_is_double_only_while_the_right_pane_owns_focus(self):
+		cap = _cap()
+		state = _state()
+		entries = tui_paint._entries(state["items"])[0][1]
+		left, _ = tui_paint._section_rows(state, entries, 24, cap, True)
+		right, _ = tui_paint._section_rows(state, entries, 24, cap, False)
+		self.assertIn("> ", _plain(left[0]))
+		self.assertNotIn(">>", _plain(left[0]))
+		self.assertIn(">>", _plain(right[0]))
+
+	def test_a_resize_drops_the_live_grid_and_reissues_the_child_resize(self):
+		state = _state()
+		state["canvas"] = object()
+		state["stream"] = {"session": None, "size": (66, 21)}
+		screen = FakeScreen(100, 30)
+		self.assertFalse(views_tui._resize(state, screen))
+		screen._size = (120, 40)
+		self.assertTrue(views_tui._resize(state, screen))
+		self.assertIsNone(state["canvas"])
+		self.assertIsNone(state["stream"]["size"])
 
 
 class ScrollbackMountTests(unittest.TestCase):
