@@ -760,17 +760,57 @@ class LauncherViewTest(unittest.TestCase):
 		self.assertEqual(result[0], "edit")
 		self.assertTrue(result[1].endswith("__main__.py"), result[1])
 
-	def test_history_wheel_and_arrows_move_the_right_pane(self):
+	def test_history_wheel_scrolls_the_pane_and_arrows_move_the_selection(self):
 		state = self.state()
 		state["mode"] = "history"
 		state["pane"] = "right"
 		state["history"] = ["script:a", "script:b", "script:c"]
 		self.assertIsNone(self.views.handle(state, "mouse:wheel-down:40:5"))
-		self.assertEqual(state["history_focus"], 1)
+		self.assertEqual(state["history_focus"], 0, "the wheel never selects")
+		self.assertEqual(state["history_scroll"], 1, "the wheel scrolls the pane")
 		self.assertIsNone(self.views.handle(state, "down"))
-		self.assertEqual(state["history_focus"], 2)
-		self.views.handle(state, "up")
 		self.assertEqual(state["history_focus"], 1)
+		self.views.handle(state, "up")
+		self.assertEqual(state["history_focus"], 0)
+
+	def test_history_keyboard_movement_resumes_follow_after_the_wheel(self):
+		state = self.state()
+		state["mode"] = "history"
+		state["pane"] = "right"
+		state["history"] = ["script:s{}".format(index)
+							for index in range(40)]
+		self.views.draw(self.Screen(80, 14), state, self.cap())
+		for _ in range(20):
+			self.views.handle(state, "mouse:wheel-down:40:6")
+		self.assertGreater(state["history_scroll"], 1,
+						   "the wheel scrolled away")
+		self.views.handle(state, "down")
+		screen = self.Screen(80, 14)
+		self.views.draw(screen, state, self.cap())
+		self.assertIn("> catro-scripts s1", screen.getvalue(),
+					  "the moved selection must scroll back into view")
+
+	def test_wheel_over_a_list_scrolls_its_frame_without_activating(self):
+		state = self.state()
+		records = tuple(
+			{"id": "s{}".format(index), "name": "S{}".format(index),
+			 "size": 0, "description": "Script"}
+			for index in range(40))
+		state["items"] = self.views.build_items(records, {})
+		self.views.draw(self.Screen(80, 14), state, self.cap())
+		top, bottom, interior, count = state["left_frames"]["SCRIPTS"]
+		self.assertLess(interior, count, "the frame must overflow to scroll")
+		row = top + 1
+		self.assertIsNone(self.views.handle(
+			state, "mouse:wheel-down:2:{}".format(row)))
+		self.assertEqual(state["focus"], 0, "the wheel must not move the focus")
+		self.assertEqual(state["scroll"]["SCRIPTS"], 1)
+		self.views.handle(state, "mouse:wheel-up:2:{}".format(row))
+		self.assertEqual(state["scroll"]["SCRIPTS"], 0)
+		for _ in range(count):
+			self.views.handle(state, "mouse:wheel-down:2:{}".format(row))
+		self.assertEqual(state["scroll"]["SCRIPTS"], count - interior,
+						 "the frame clamps at the last page")
 
 	def test_history_is_newest_first_deduplicated_and_capped(self):
 		for index in range(self.views.HISTORY_LIMIT + 2):
