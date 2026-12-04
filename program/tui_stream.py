@@ -21,11 +21,18 @@ ESC, LEFT or Q returns to the launcher. A start failure is owned here too: the
 pane paints the transport error and a "Run in shell" button, and pressing it
 returns the `shell-run` choice so the launcher exits and runs the command in
 the shell directly.
+
+Mouse input follows the pane border: a press, wheel notch or motion inside the
+child's grid is re-encoded as an SGR sequence and written to the child - but
+only while the child's own `VTScreen` shows it enabled mouse reporting (and SGR
+encoding). Anything outside the grid stays launcher chrome, so the menu and
+buttons keep working while a run streams.
 """
 
 import sys
 
 import tui
+import tui.mouse
 
 from program import dispatch, stream, stream_options
 from program.tui_browse import _ink
@@ -66,6 +73,10 @@ def _stream_run(state, choice):
 	A fresh `Session` is built for every run, so a previous screen or error can
 	never leak into a restart and a start failure has no stale grid to paint.
 	"""
+	if (state.get("stream") or {}).get("session") is not None:
+		# A chrome click can start another run from inside the pane; close the
+		# live session first so its transport is never orphaned.
+		_leave(state)
 	_, kind, name, extra = choice
 	item = _item_for(state, kind, name)
 	if item is None or not _embedded(item):
@@ -154,6 +165,35 @@ def _stream_key(state, key):
 	return None
 
 
+def _stream_mouse(state, event):
+	"""Forward one mouse event to the child; True when it was consumed.
+
+	Only a live child that enabled SGR mouse reporting gets the event, and only
+	when the pointer is inside its grid. Coordinates are translated from the
+	host frame to the pane interior, so the child hit-tests its own cells.
+	False means "chrome": the caller falls back to the launcher's mouse handler.
+	"""
+	info = state.get("stream") or {}
+	session = info.get("session")
+	if session is None or not session.alive or session.screen is None:
+		return False
+	if not session.screen.mouse_sgr:
+		return False
+	origin = info.get("origin")
+	size = info.get("size")
+	if origin is None or size is None:
+		return False
+	kind, x, y, modifiers = event
+	column, line = x - (origin[0] + 1), y - (origin[1] + 1)
+	if not (0 <= column < size[0] and 0 <= line < size[1]):
+		return False
+	data = tui.mouse.encode((kind, column, line, modifiers))
+	if not data:
+		return False
+	session.write(data.encode("utf-8"))
+	return True
+
+
 def _ensure_size(session, info, columns, lines):
 	"""Resize the child when the pane's interior changed."""
 	if info.get("size") == (columns, lines):
@@ -166,6 +206,7 @@ def paint(canvas, state, x, y, width, height, cap, blit):
 	"""Paint the streaming pane: frame, live grid, help line or error button."""
 	info = state["stream"]
 	session = info["session"]
+	info["origin"] = (x, y)
 	columns, lines = _child_size(width, height)
 	_ensure_size(session, info, columns, lines)
 	if session.screen is not None:
@@ -193,7 +234,7 @@ def paint(canvas, state, x, y, width, height, cap, blit):
 			if offset >= last:
 				info["scroll"] = None  # re-latch tail-follow at the bottom
 		session.screen.blit(canvas, x + 1, y + 1, width - 2, page,
-							offset=offset)
+							offset=offset, level=cap.level)
 		if offset == last:
 			_draw_cursor(canvas, session, x + 1, y + 1, width - 2, page, cap)
 	_help_line(canvas, session, x + 1, y + 1 + page, width - 2, cap, blit)

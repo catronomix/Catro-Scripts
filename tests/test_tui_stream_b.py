@@ -181,6 +181,50 @@ class SessionTests(unittest.TestCase):
 		second.closed = True
 		self.assertTrue(wait_for(lambda: session.status == stream.START_FAILED))
 
+	def test_a_failed_restart_does_not_keep_the_old_screen_or_transport(self):
+		first = FakePty([b"OLD"])
+		session = stream.Session(spawn=lambda *a, **k: first)
+		self.assertTrue(session.start(["one"], 8, 1))
+		first.closed = True
+		self.assertTrue(wait_for(lambda: session.status == stream.EXITED))
+		old_screen = session.screen
+
+		def broken(*args, **kwargs):
+			raise conpty.TransportError("boom")
+		session._spawn = broken
+		self.assertFalse(session.start(["two"], 8, 1))
+		self.assertIsNone(session.screen)
+		self.assertIsNone(session._term)
+		self.assertTrue(first.closed)
+		self.assertIsNot(session.screen, old_screen)
+
+	def test_the_queue_drops_the_oldest_chunk_instead_of_growing(self):
+		session = stream.Session(spawn=lambda *a, **k: FakePty(), queue_max=2)
+		session._enqueue(b"a")
+		session._enqueue(b"b")
+		session._enqueue(b"c")
+		self.assertEqual(session.poll(), b"b")
+		self.assertEqual(session.poll(), b"c")
+		self.assertIsNone(session.poll())
+		self.assertEqual(session.dropped, 1)
+
+	def test_close_returns_before_the_transport_finishes_closing(self):
+		class SlowClose(FakePty):
+			def close(self, force=False):
+				time.sleep(0.3)
+				super().close(force)
+
+		term = SlowClose([b"x"])
+		session = stream.Session(spawn=lambda *a, **k: term)
+		session.start(["child"], 8, 1)
+		started = time.monotonic()
+		session.close()
+		elapsed = time.monotonic() - started
+		self.assertLess(elapsed, 0.2)
+		self.assertTrue(wait_for(lambda: session._closer is not None
+								 and not session._closer.is_alive()))
+		self.assertTrue(term.closed)
+
 	def test_kill_tree_escalates_taskkill_to_force_and_closes(self):
 		term = FakePty([b"running"])
 		commands = []
@@ -219,8 +263,6 @@ class ScrollbackOptionTests(unittest.TestCase):
 		for token in ("5", "0", "0", "0"):
 			control.key(token)
 		control.key("enter")          # commit the draft
-		control.key("right")          # focus Save
-		self.assertEqual(control.key("enter"), "save")
 		self.assertTrue(control.save())
 		self.assertEqual(config.get("tui", "scrollback"), "5000")
 		self.assertEqual(stream_options.scrollback(), 5000)
@@ -229,6 +271,9 @@ class ScrollbackOptionTests(unittest.TestCase):
 		control.revert()
 		self.assertEqual(control.value, 5000)
 		self.assertEqual(config.get("tui", "scrollback"), "5000")
+		# The cancel target moved with the revert: a later Esc restores 5000,
+		# not the stale draft editing began from.
+		self.assertEqual(control.field._original, "5000")
 
 	def test_an_out_of_range_value_is_not_saved(self):
 		control = stream_options.ScrollbackControl()
@@ -245,15 +290,10 @@ class ScrollbackOptionTests(unittest.TestCase):
 			self.assertFalse(control.save(), value)
 		self.assertFalse(self.file.exists())
 
-	def test_the_control_draws_its_label_value_and_buttons(self):
+	def test_the_control_is_a_label_and_field_without_buttons(self):
 		control = stream_options.ScrollbackControl(value=4000)
-		target = Canvas(46, 1, stream=_Stream())
-		offsets = control.draw(target, 0, 0)
-		line = target.region(0, 0, 46, 1)[0]
-		self.assertIn(stream_options.LABEL, line)
-		self.assertIn("4000", line)
-		self.assertIn("Save", line)
-		self.assertEqual(len(offsets), 2)
+		self.assertFalse(hasattr(control, "buttons"))
+		self.assertEqual(control.field.value, "4000")
 
 
 class _Stream:

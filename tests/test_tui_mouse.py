@@ -99,6 +99,25 @@ class DecodeTests(unittest.TestCase):
 		self.assertEqual(mouse.token(("wheel-up", 0, 0, ())), "mouse:wheel-up:0:0")
 		self.assertEqual(mouse.token(None), "")
 
+	def test_encode_round_trips_press_wheel_and_motion(self):
+		for event in (("press", 2, 6, ()),
+					  ("press", 2, 6, ("shift", "ctrl")),
+					  ("release", 0, 0, ()),
+					  ("drag", 5, 4, ()),
+					  ("move", 5, 4, ()),
+					  ("wheel-down", 1, 2, ()),
+					  ("wheel-right", 0, 0, ("alt",))):
+			with self.subTest(event=event):
+				self.assertEqual(mouse.decode(mouse.encode(event)), event)
+
+	def test_encode_is_total_and_sgr_has_no_double_bit(self):
+		for event in (None, (), ("press",), ("nope", 1, 2, ()),
+					  ("press", "x", 2, ())):
+			with self.subTest(event=event):
+				self.assertEqual(mouse.encode(event), "")
+		self.assertEqual(mouse.decode(mouse.encode(("double", 2, 6, ()))),
+						 ("press", 2, 6, ()))
+
 	def test_token_never_raises_on_a_malformed_event(self):
 		for event in ((), ("press",), ("press", 1), ("press", 1, 2),
 					  ("press", "x", 2, ()), ("press", 1, 2, 5),
@@ -196,7 +215,8 @@ class ReportingTests(unittest.TestCase):
 		stream = FakeStream()
 		self.assertTrue(mouse.enable(stream))
 		written = stream.written.getvalue()
-		for code in ("?1000h", "?1002h", "?1006h"):
+		# ?1003h is the any-event mode that makes bare hover movement arrive.
+		for code in ("?1000h", "?1002h", "?1003h", "?1006h"):
 			self.assertIn(code, written)
 
 	def test_keyboard_only_without_drag(self):
@@ -205,6 +225,7 @@ class ReportingTests(unittest.TestCase):
 		written = stream.written.getvalue()
 		self.assertIn("?1000h", written)
 		self.assertNotIn("?1002h", written)
+		self.assertNotIn("?1003h", written)
 		self.assertIn("?1006h", written)
 
 	def test_off_a_tty_nothing_is_written(self):
@@ -220,7 +241,7 @@ class ReportingTests(unittest.TestCase):
 		stream.written.seek(0)
 		self.assertTrue(mouse.disable(stream))
 		restore = stream.written.getvalue()
-		for code in ("?1000l", "?1002l", "?1006l"):
+		for code in ("?1000l", "?1002l", "?1003l", "?1006l"):
 			self.assertIn(code, restore)
 		stream.written.truncate(0)
 		stream.written.seek(0)

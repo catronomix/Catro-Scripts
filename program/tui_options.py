@@ -3,9 +3,16 @@
 			LAUNCHER OPTIONS
 			================
 The options pane's seven controls and their key handling: the Theme look, the
-two embedded-terminal toggles, print history, the editor command, Save history
-with its limit, and the Save/Revert/Cancel buttons. Persists `config.ini
-[tui]` through `tui.config` and the theme look through `tui.theme_engine`.
+two embedded-terminal toggles, the scrollback cap, print history, the editor
+command, and Save history with its limit. A single Close/Revert button row
+finishes the pane: Close always saves before leaving, Revert restores the
+last-saved values, and there is no Cancel (nothing to cancel - Close is the
+only way out and it persists). Persists `config.ini [tui]` through
+`tui.config` and the theme look through `tui.theme_engine`.
+
+Every value field is a `tui.TextField` and every check a `tui.CheckField` -
+the same widgets the args screen renders - so the input style is shared, not
+re-implemented here.
 """
 
 import tui
@@ -20,11 +27,11 @@ LOOKS = ("soft", "light", "dark")
 
 
 def _options_rows(state, width, cap):
-	"""The options pane's eight controls, in display order.
+	"""The options pane's controls, in display order.
 
 	Every control owns exactly one row: Theme, the two embedded-terminal
 	toggles, the embedded scrollback cap, Print command history, the editor
-	command, Save history with its limit, and the Save/Revert/Cancel buttons.
+	command, Save history with its limit, and the Close/Revert buttons.
 	The width-dependent fields are sized from the pane interior so the row
 	never spills past the frame.
 	"""
@@ -70,10 +77,14 @@ def _options_rows(state, width, cap):
 			 validator=lambda value: value.isdigit() and int(value) > 0,
 			 cap=cap)},
 		{"kind": "buttons", "key": "actions", "selected": 0,
-		 "buttons": [("save", tui.Button(0, 0, "Save", cap=cap)),
-					 ("revert", tui.Button(0, 0, "Revert", cap=cap)),
-					 ("cancel", tui.Button(0, 0, "Cancel", cap=cap))]},
+		 "buttons": [("close", tui.Button(0, 0, "Close", cap=cap)),
+					 ("revert", tui.Button(0, 0, "Revert", cap=cap))]},
 	]
+	for row in options["rows"]:
+		if row["kind"] == "scrollback":
+			# The scrollback field rides the generic editing path like a text
+			# row; its control is kept for save()/revert().
+			row["widget"] = row["control"].field
 	state["options"] = options
 	return options
 
@@ -112,7 +123,16 @@ def _options_save(state):
 		if row["kind"] == "scrollback":
 			ok = row["control"].save() and ok
 	state["saved"] = ok
+	if ok:
+		_options_reset(state)
 	return ok
+
+
+def _options_close(state):
+	"""Close always saves first; a failed save keeps the pane open."""
+	if _options_save(state):
+		_back(state)
+	return None
 
 
 def _options_rows_body(state, width, cap):
@@ -143,19 +163,12 @@ def _options_rows_body(state, width, cap):
 			add(control, line, [(field, len(prefix))], focused)
 			continue
 		if kind == "scrollback":
-			control_row = control["control"]
-			field = control_row.field
-			save = control_row.buttons[0][1]
-			revert = control_row.buttons[1][1]
+			# Label + field only: the control owns no buttons, so no second
+			# Save/Revert pair can render (or be clicked) after the field.
+			field = control["widget"]
 			prefix = marker + stream_options.LABEL
-			line = (prefix + " " * field.width + "   " + " " * save.width
-					+ "  " + " " * revert.width)
-			save_x = len(prefix) + field.width + 3
-			add(control, line,
-				[(field, len(prefix), focused and control_row.selected == 0),
-				 (save, save_x, focused and control_row.selected == 1),
-				 (revert, save_x + save.width + 2,
-				  focused and control_row.selected == 2)], focused)
+			add(control, prefix + " " * field.width,
+				[(field, len(prefix))], focused)
 			continue
 		if kind == "history":
 			check, limit = control["widget"], control["limit"]
@@ -173,6 +186,10 @@ def _options_rows_body(state, width, cap):
 							focused and position == control["selected"]))
 			indent += button.width + 2
 		add(control, marker, widgets, focused)
+	rows.append({"line": tui.status(
+		"info", "Close saves   Revert restores   LEFT leaves",
+		width=width - 6, bg="bg-inside", cap=cap), "widgets": [],
+		"focused": False, "control": None})
 	rows.append({"line": "", "widgets": [], "focused": False,
 				 "control": None})
 	if state.get("saved") is False:
@@ -189,12 +206,18 @@ def _options_rows_body(state, width, cap):
 
 
 def _cycle_text(widget, token):
-	"""Feed one token to a TextField, beginning the edit on the first key."""
+	"""Feed one token to a TextField, beginning the edit on the first key.
+
+	Returns the field's editing state so the pane can track the open draft:
+	the first printable key opens the field (starting the blink and making
+	ESC cancel), while a key that cannot edit leaves it closed.
+	"""
 	if not widget.editing and len(token) == 1 and token.isprintable():
 		widget.begin()
 		widget.value = ""
 		widget.cursor = 0
-	return widget.key(token)
+	widget.key(token)
+	return widget.editing
 
 
 def _options_key(state, key):
@@ -204,18 +227,22 @@ def _options_key(state, key):
 	if options.get("editing"):
 		row = rows[options["focus"]]
 		widget = row["limit"] if row["kind"] == "history" else row["widget"]
-		widget.key(key)
-		if key in ("enter", "esc"):
+		if key in ("tab", "shift-tab", "up", "down"):
+			# TAB/UP/DOWN leave the field once the draft commits; an invalid
+			# one keeps the field open (with its error) instead of trapping a
+			# half-open editor behind a moved focus.
+			if not widget.commit():
+				return None
 			options["editing"] = False
-		return None
+		else:
+			widget.key(key)
+			# ESC cancels the draft in place (it does not close the pane) and
+			# a rejected Enter stays in the field; typing keeps it open.
+			options["editing"] = widget.editing
+			return None
 	if key == "esc":
-		_options_reset(state)
-		state["pane"] = "left"
-		state["mode"] = "browse"
-		return None
-	row = rows[options["focus"]]
-	if key == "left" and row["kind"] != "scrollback":
-		return _back(state)
+		# Closing the pane always saves; there is no Cancel.
+		return _options_close(state)
 	if key in ("up", "down"):
 		step = -1 if key == "up" else 1
 		options["focus"] = (options["focus"] + step) % len(rows)
@@ -225,17 +252,23 @@ def _options_key(state, key):
 		options["focus"] = (options["focus"] + step) % len(rows)
 		return None
 	row = rows[options["focus"]]
+	if key == "left":
+		if row["kind"] == "select":
+			row["widget"].cycle(-1)
+		else:
+			_back(state)
+		return None
 	kind = row["kind"]
 	if kind == "scrollback":
-		# The mounted control owns its field/Save/Revert row: printable keys,
-		# LEFT/RIGHT, ENTER and SPACE drive it; UP/DOWN/TAB/ESC still move the
-		# pane because they were handled above.
-		action = row["control"].key(key)
-		if action == "save":
-			_options_save(state)
-		elif action == "revert":
-			row["control"].revert()
-			state["saved"] = None
+		# The field is driven directly; UP/DOWN/TAB/ESC were handled above, so
+		# LEFT leaves the pane like every other row instead of moving a
+		# per-row button selection.
+		if key in ("enter", "space"):
+			row["control"].key(key)
+			options["editing"] = True
+		elif len(key) == 1 and key.isprintable():
+			row["control"].key(key)
+			options["editing"] = True
 		return None
 	if kind == "select":
 		if key in ("enter", "space", "right"):
@@ -251,6 +284,7 @@ def _options_key(state, key):
 			options["editing"] = True
 			return None
 		_cycle_text(row["widget"], key)
+		options["editing"] = row["widget"].editing
 		return None
 	if kind == "history":
 		if key == "right":
@@ -265,6 +299,7 @@ def _options_key(state, key):
 			options["editing"] = True
 		else:
 			_cycle_text(row["limit"], key)
+			options["editing"] = row["limit"].editing
 		return None
 	if key == "right":
 		row["selected"] = (row["selected"] + 1) % len(row["buttons"])
@@ -274,16 +309,12 @@ def _options_key(state, key):
 
 
 def _options_press(state, row):
-	"""Run the selected Save/Revert/Cancel button."""
+	"""Run the selected Close/Revert button."""
 	action = row["buttons"][row["selected"]][0]
-	if action == "save":
-		_options_save(state)
-	elif action == "revert":
-		_options_reset(state)
-		state["saved"] = None
+	if action == "close":
+		_options_close(state)
 	else:
+		# Revert restores last-saved values: drop the drafts, reload on draw.
 		_options_reset(state)
 		state["saved"] = None
-		state["pane"] = "left"
-		state["mode"] = "browse"
 	return None

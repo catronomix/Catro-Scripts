@@ -141,13 +141,20 @@ def build_items(records, actions):
 	return items
 
 
-def _row(text, width, *, focused=False, cap=None):
-	"""One full-width left-column row with a colour-independent `>` marker."""
-	marker = "> " if focused else "  "
+def _row(text, width, *, focused=False, held=False, hovered=False, cap=None):
+	"""One full-width left-column row with a colour-independent `>` marker.
+
+	`held` is the selected row while the right pane owns the focus: it keeps
+	the selection but shows `>>` instead of `>` (#118). `hovered` shades the
+	background of the row under the pointer without touching the marker (#117).
+	"""
+	marker = ">>" if held else ">" + " " if focused else "  "
 	text = tui.truncate(marker + text, width)
+	background = ("bg-inside-active" if focused
+				  else "bg-stripe" if hovered else "bg-inside")
 	return tui.fill(text, width,
 					fg="fg-accent" if focused else "fg",
-					bg="bg-inside-active" if focused else "bg-inside", cap=cap)
+					bg=background, cap=cap)
 
 
 def _ink(text, cap, *, fg="fg", bold=False):
@@ -183,9 +190,10 @@ def _browse_rows(item, width, cap):
 	if arguments:
 		rows.append("")
 		rows.append(_ink("ARGUMENTS", cap, fg="header-fg", bold=True))
+		# A plain read-only list (#120): no checkboxes, no editable widgets.
 		for arg in arguments:
 			spec = _arg_spec(arg)
-			rows.append(_ink(tui.truncate("  [ ] " + spec["name"], width - 6),
+			rows.append(_ink(tui.truncate("  " + spec["name"], width - 6),
 							 cap, fg="fg-muted"))
 	if item["kind"] in ("script", "action"):
 		command = ("catro-scripts " + item["id"] if item["kind"] == "script"

@@ -64,6 +64,22 @@ def rows(canvas, x, y, width, height):
 	return canvas.region(x, y, width, height)
 
 
+def _drawn(widget, focused=False):
+	"""`(char, colour)` per cell the widget paints, keyed by its coordinate."""
+	painted = {}
+
+	class Recorder:
+		def draw_char(self, x, y, char, color=None):
+			painted[(x, y)] = (char, color)
+
+		def draw_text(self, x, y, text, color=None):
+			for offset, char in enumerate(str(text)):
+				self.draw_char(x + offset, y, char, color)
+
+	widget.draw(Recorder(), focused=focused)
+	return painted
+
+
 class SeamTests(unittest.TestCase):
 	def test_hit_test_is_the_rectangle(self):
 		widget = widgets.Widget(2, 3, 5, 2, cap=CAP)
@@ -278,33 +294,75 @@ class TextFieldTests(unittest.TestCase):
 		field = widgets.TextField(3, 2, "abcdef", width=10, cap=CAP)
 		self.assertTrue(field.click(5, 2))
 		self.assertTrue(field.editing)
-		self.assertEqual(field.cursor, 2)
+		self.assertEqual(field.cursor, 1)
 		self.assertFalse(field.click(3, 4))
 
 	def test_draw_stays_inside_its_width(self):
 		canvas = new_canvas()
 		field = widgets.TextField(0, 0, "0123456789abcdef", width=6, cap=CAP)
 		field.draw(canvas)
-		self.assertEqual(rows(canvas, 0, 0, 6, 1), ["012345"])
+		self.assertEqual(rows(canvas, 0, 0, 6, 1), ["[0123]"])
 		self.assertEqual(canvas.region(6, 0, 4, 1), ["    "])
 
-	def test_the_field_text_sits_on_the_inside_ground(self):
+	def test_the_brackets_edge_the_field_over_a_contrasting_ground(self):
+		"""#122: the brackets mark the whole field, the interior looks inputtable."""
 		cap = caps.Capabilities(level="true", unicode=True, width=120,
 								isatty=True, plain=False, reason="test")
-		cells_drawn = {}
+		field = widgets.TextField(0, 0, "abc", width=8, cap=cap)
+		drawn = _drawn(field)
+		edge = palette.prefix(fg="fg", bg="bg-inside", cap=cap)
+		ground = palette.prefix(fg="fg", bg="bg-inside-active", cap=cap)
+		self.assertEqual([drawn[(x, 0)] for x in (0, 7)],
+						 [("[", edge), ("]", edge)])
+		self.assertEqual({drawn[(x, 0)] for x in range(1, 7)},
+						 {("a", ground), ("b", ground), ("c", ground),
+						  (" ", ground)})
+		self.assertNotEqual(edge, ground)
 
-		class Recorder:
-			def draw_char(self, x, y, char, color=None):
-				cells_drawn[(x, y)] = color
+	def test_the_hint_is_greyed_inside_the_input_ground(self):
+		cap = caps.Capabilities(level="true", unicode=True, width=120,
+								isatty=True, plain=False, reason="test")
+		field = widgets.TextField(0, 0, "", width=10, hint="dirs", cap=cap)
+		drawn = _drawn(field)
+		self.assertEqual((drawn[(0, 0)][0], drawn[(9, 0)][0]), ("[", "]"))
+		hint = palette.prefix(fg="fg-muted", bg="bg-inside-active", cap=cap)
+		self.assertEqual({drawn[(x, 0)][1] for x in range(1, 9)}, {hint})
 
-			def draw_text(self, x, y, text, color=None):
-				for offset in range(len(str(text))):
-					self.draw_char(x + offset, y, str(text)[offset], color)
+	def test_the_input_look_holds_at_every_colour_level(self):
+		"""#122: brackets survive truncation and degrade with the palette."""
+		for level in ("true", "256", "16", "none"):
+			cap = caps.Capabilities(level=level, unicode=True, width=120,
+									isatty=True, plain=False, reason="test")
+			# The hint is wider than the field: the brackets still bound it.
+			field = widgets.TextField(0, 0, "", width=8,
+									  hint="a very long hint", cap=cap)
+			drawn = _drawn(field)
+			self.assertEqual((drawn[(0, 0)][0], drawn[(7, 0)][0]), ("[", "]"))
+			if level != "none":
+				self.assertEqual(drawn[(0, 0)][1],
+								 palette.prefix(fg="fg", bg="bg-inside", cap=cap))
+				self.assertNotEqual(
+					drawn[(0, 0)][1],
+					palette.prefix(fg="fg-muted", bg="bg-inside-active", cap=cap))
 
-		field = widgets.TextField(0, 0, "abc", width=5, cap=cap)
-		field.draw(Recorder())
-		ground = palette.prefix(fg="fg", bg="bg-inside", cap=cap)
-		self.assertEqual({cells_drawn[(x, 0)] for x in range(5)}, {ground})
+	def test_a_focused_editing_field_blinks_its_cursor(self):
+		"""#122: the cursor is only emphasised on the lit half of the blink."""
+		field = widgets.TextField(0, 0, "ab", width=6, cap=CAP)
+		field.begin()
+		half = widgets.TextField.BLINK_PERIOD / 2
+		self.assertTrue(field.cursor_lit(0.0))
+		self.assertFalse(field.cursor_lit(half))
+		self.assertTrue(field.cursor_lit(half * 2))
+		cap = caps.Capabilities(level="true", unicode=True, width=120,
+								isatty=True, plain=False, reason="test")
+		lit = widgets.TextField(0, 0, "ab", width=6, cap=cap)
+		lit.begin()
+		lit.cursor_lit = lambda now=None: False
+		self.assertEqual(_drawn(lit, focused=True)[(3, 0)][1],
+						 palette.prefix(fg="fg", bg="bg-inside-active", cap=cap))
+		lit.cursor_lit = lambda now=None: True
+		self.assertNotEqual(_drawn(lit, focused=True)[(3, 0)][1],
+							palette.prefix(fg="fg", bg="bg-inside-active", cap=cap))
 
 
 class SelectFieldTests(unittest.TestCase):
@@ -389,7 +447,7 @@ class DoubleClickTests(unittest.TestCase):
 		field = widgets.TextField(2, 3, "abc", width=6, cap=CAP)
 		self.assertTrue(field.double_click(4, 3))
 		self.assertTrue(field.editing)
-		self.assertEqual(field.cursor, 2)
+		self.assertEqual(field.cursor, 1)
 		self.assertFalse(field.double_click(0, 9))
 
 	def test_a_double_clicked_button_activates_again(self):

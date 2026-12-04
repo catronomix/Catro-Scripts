@@ -33,8 +33,9 @@ A held key repeats into the input buffer faster than a frame renders, so a
 fullscreen loop that consumes one token per frame replays the backlog after
 release. `drain(read, first=None)` takes everything that is already pending
 without waiting and returns it through `coalesce()`, which keeps only the
-latest movement token per axis; `groups=` lets a caller mark its own repeatable
-keys (a pager's page-turn keys) the same way. A burst of `down` advances once, a
+latest movement token per axis (bare pointer motion shares one pointer group
+too); `groups=` lets a caller mark its own repeatable keys (a pager's page-turn
+keys) the same way. A burst of `down` advances once, a
 single tap still arrives exactly, and a ten-second hold clears in one batch.
 True drop-on-release is not available on either
 platform (a POSIX terminal never sends key-up, and `msvcrt` only reports
@@ -56,6 +57,11 @@ ESCAPE_TIMEOUT = 0.05
 # axis so a repeat backlog cannot replay after the key is released.
 _AXIS = {"up": "vertical", "down": "vertical",
 		 "left": "horizontal", "right": "horizontal"}
+
+# Bare pointer motion shares one group too: any-event mouse reporting floods the
+# queue while the pointer moves, and only the last position of a frame matters.
+_POINTER = "pointer"
+_POINTER_PREFIXES = ("mouse:move:", "mouse:drag:")
 
 _SEQUENCES = {
 	"\x1b[A": "up", "\x1b[B": "down", "\x1b[C": "right", "\x1b[D": "left",
@@ -197,19 +203,29 @@ def coalesce(tokens, groups=None):
 	"""Latest-wins for repeated tokens in one group; every other token is kept.
 
 	`groups` maps a token to a group name (default: the movement axes, so
-	`up`/`down` share one group and `left`/`right` the other). A backlog can
-	contribute at most one token per group, which bounds a held key to a single
-	step once it is released. Tokens keep their arrival order, and a token that
-	is superseded moves to where its latest repeat sits.
+	`up`/`down` share one group and `left`/`right` the other; bare pointer
+	motion shares one pointer group). A backlog can contribute at most one token
+	per group, which bounds a held key to a single step once it is released.
+	Tokens keep their arrival order, and a token that is superseded moves to
+	where its latest repeat sits.
 	"""
-	groups = _AXIS if groups is None else groups
+	default = groups is None
+	groups = _AXIS if default else groups
+
+	def group_of(token):
+		group = groups.get(token)
+		if group is None and default and isinstance(token, str) \
+				and token.startswith(_POINTER_PREFIXES):
+			return _POINTER
+		return group
+
 	drained = []
 	for token in tokens:
-		group = groups.get(token)
+		group = group_of(token)
 		if group is None:
 			drained.append(token)
 			continue
-		drained = [kept for kept in drained if groups.get(kept) != group]
+		drained = [kept for kept in drained if group_of(kept) != group]
 		drained.append(token)
 	return drained
 

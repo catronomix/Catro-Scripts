@@ -582,5 +582,17 @@ class MainTest(unittest.TestCase):
 		self.assertIn("services.example.json", stderr.getvalue())
 
 
+	def test_main_falls_back_to_the_beside_script_config(self):
+		"""#nit: the path without a flag is still services.json beside it."""
+		loaded = services.Config([], False, ())
+		with mock.patch.object(services, "load_config",
+							   return_value=loaded) as load, \
+				mock.patch.object(services, "gather", return_value=[]), \
+				mock.patch.dict(os.environ, clean_env(), clear=True), \
+				contextlib.redirect_stdout(io.StringIO()):
+			self.assertEqual(services.main(["--print"]), 0)
+		self.assertEqual(load.call_args[0][0], services.CONFIG_FILE)
+
+
 if __name__ == "__main__":
 	unittest.main()

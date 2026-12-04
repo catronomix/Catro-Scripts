@@ -792,7 +792,9 @@ def build_parser():
 						help="print name<TAB>state<TAB>detail for starred services")
 	parser.add_argument("--pretty", action="store_true",
 						help="print the starred shortlist in a themed rainbow box")
-	parser.add_argument("--config", default=CONFIG_FILE,
+	# No default path here: the launcher's field hint must not carry an
+	# absolute install path (#nit), and `main` resolves CONFIG_FILE itself.
+	parser.add_argument("--config", default=None,
 						help="config file (default: services.json beside this script)")
 	return parser
 
@@ -803,7 +805,7 @@ def main(argv=None):
 	tui.init_ansi()
 	cap = tui.detect()
 	try:
-		config = load_config(args.config, cap)
+		config = load_config(args.config or CONFIG_FILE, cap)
 	except ConfigError as e:
 		_error(str(e), cap)
 		return 1

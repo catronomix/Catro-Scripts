@@ -13,6 +13,8 @@ here, so `from tui.widgets import Panel, cells, ...` keeps working. No widget ev
 writes to a stream.
 """
 
+import time
+
 from . import caps, chrome, palette
 from .text import display_width, pad, strip_ansi
 from .widgetkit import (Clip, MIN_HEIGHT, MIN_WIDTH, SMALL_TERMINAL, Panel,
@@ -49,9 +51,20 @@ class TextField(Widget):
 
 	`validator(value)` returns True or None for an acceptable draft, a message
 	string to reject it with that error, or anything falsy for `invalid`.
-	`hint` is placeholder text shown as `[hint]` while the value is empty and
-	the field is not being edited: muted ink on a shaded ground, so an empty
-	value field is still visibly a field."""
+	`hint` is placeholder text shown inside an empty field that is not being
+	edited: muted ink on the input ground, so an empty value field is still
+	visibly a field.
+
+	The look is the one input style every pane shares (#122): a bracket at each
+	edge of the whole field in the normal ink (accent while focused), and an
+	interior on the contrasting `bg-inside-active` ground. A focused field being
+	edited shows a blinking cursor; the host loop repaints on `BLINK_PERIOD` to
+	animate it.
+	"""
+
+	BLINK_PERIOD = 1.0
+	BRACKETS = ("[", "]")
+
 	def __init__(self, x, y, value="", *, width=20, validator=None, hint="",
 				 cap=None):
 		Widget.__init__(self, x, y, width, 1, cap=cap)
@@ -118,25 +131,34 @@ class TextField(Widget):
 			return False
 		if not self.editing:
 			self.begin()
-		self.cursor = min(len(self.value), max(0, int(x) - self.x))
+		self.cursor = min(len(self.value),
+						  max(0, int(x) - self.x - 1))
 		return True
+	def cursor_lit(self, now=None):
+		"""True on the lit half of the blink: the cursor cell is emphasised."""
+		now = time.monotonic() if now is None else now
+		return int(now / (self.BLINK_PERIOD / 2)) % 2 == 0
 	def draw(self, canvas, focused=False):
 		cap = self.cap or caps.detect()
-		if not self.value and not self.editing and self.hint:
-			text = pad("[{}]".format(self.hint), self.width)[:self.width]
-			style = (self.styled(focused, fg="fg-muted")
-					 or palette.prefix(fg="fg-muted", bg="bg-inside-active",
-									   cap=cap) or None)
-			for offset, char in enumerate(text):
-				canvas.draw_char(self.x + offset, self.y, char, style)
-			return
-		ink = "fg-error" if self.error else "fg"
-		base = palette.prefix(fg=ink, bg="bg-inside", cap=cap) or None
-		mark = min(self.cursor, self.width - 1) if self.editing else None
-		for offset, char in enumerate(pad(self.value, self.width)[:self.width]):
-			canvas.draw_char(self.x + offset, self.y, char,
-							 focus_prefix(focused and offset == mark, cap,
-										  fg=ink) or base)
+		inner = max(0, self.width - 2)
+		waiting = not self.value and not self.editing and bool(self.hint)
+		text = self.hint if waiting else self.value
+		ink = "fg-error" if self.error else ("fg-muted" if waiting else "fg")
+		edge = palette.prefix(fg="fg-accent" if focused else "fg",
+							  bg="bg-inside", cap=cap) or None
+		if self.width >= 2:
+			canvas.draw_char(self.x, self.y, self.BRACKETS[0], edge)
+			canvas.draw_char(self.x + self.width - 1, self.y,
+							 self.BRACKETS[1], edge)
+		ground = palette.prefix(fg=ink, bg="bg-inside-active", cap=cap) or None
+		chars = pad(text, inner)[:inner]
+		for offset, char in enumerate(chars):
+			canvas.draw_char(self.x + 1 + offset, self.y, char, ground)
+		if focused and self.editing and inner:
+			mark = min(self.cursor, inner - 1)
+			if self.cursor_lit():
+				lit = focus_prefix(True, cap, fg=ink) or ground
+				canvas.draw_char(self.x + 1 + mark, self.y, chars[mark], lit)
 
 class SelectField(Widget):
 	"""`< option >` cycler: left/right/Enter move through the options."""

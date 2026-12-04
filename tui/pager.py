@@ -50,8 +50,10 @@ def page(lines, page_size=None, stream=None):
 			# burst cannot replay after the key is released.
 			batch = keys.drain(lambda: keys.read_key(timeout=0),
 							   first=keys.read_key(), groups=_PAGE_GROUPS)
-			# drain() never keeps a None, so an empty batch means the
-			# reader hit EOF; leave instead of indexing into nothing.
+			# read_key() returns None only for a timeout or EOF; this blocking
+			# read has no timeout, and an unmapped Windows special is dropped
+			# inside read_key() and never surfaces. So an empty batch is the
+			# reader's EOF - leave instead of indexing into nothing.
 			if not batch:
 				return
 			for key in batch:

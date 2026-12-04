@@ -18,10 +18,14 @@ Keys:
 	LEFT		back out of the right pane (never quits)
 	H		toggle the help page for the focused item
 	E		edit the backing file in micro/nano/vim (or [tui] editor)
-	ESC		back out of a pane, or leave the launcher (forwarded to a child)
+	ESC		back out of a pane (the options pane saves on close), or
+			leave the launcher (forwarded to a child)
 	Q		leave the launcher (except while a text field is editing)
 	TAB		switch panes
 	UP/DOWN/PgUp/PgDn/HOME/END  scroll the embedded pane after a child exits
+	MOUSE		hover shades a row, press selects/activates, wheel scrolls only;
+			inside the embedded pane the event goes to a child that enabled
+			mouse reporting
 
 The `[tui] inline_terminal` / `tui_terminal` options switch a run from "leave
 the launcher and exit to the shell" to "run it on a real pseudo-terminal in the
@@ -62,8 +66,8 @@ from program.tui_options import (LOOKS, _cycle_text, _options_key,
 								 _options_press, _options_reset,
 								 _options_rows, _options_rows_body,
 								 _options_save)
-from program.tui_stream import (FRAME_PAUSE as _FRAME_PAUSE,
-								_stream_key, _stream_run)
+from program.tui_stream import (FRAME_PAUSE as _FRAME_PAUSE, _stream_key,
+								_stream_mouse, _stream_run)
 from program.tui_paint import (FOOTER, LEFT_MAX, LEFT_MIN, MIN_HEIGHT,
 							   MIN_WIDTH, _ANSI, _background, _blit, _entries,
 							   _left_sections, _paint_left, _paint_panel,
@@ -75,13 +79,24 @@ from program.tui_state import (EDITOR_CHAIN, HISTORY_KEY, HISTORY_LIMIT,
 							   edit_file, editor_command, history, remember)
 from tui import config
 
+# One repaint per quarter of the field's half-period keeps the blink even
+# without polling faster than the eye needs.
+_BLINK_TICK = 0.25
+
 
 def handle(state, key):
 	"""Apply one key token; returns a run/edit tuple, `quit`, or None."""
 	_ensure(state)
 	# The live pane owns every key first: Ctrl-C, ESC, Q and the movement
 	# tokens are forwarded to the child, and only the kill chords stay local.
+	# Mouse events are forwarded only inside the child's grid and only when the
+	# child enabled reporting; the rest is launcher chrome (#116).
 	if state.get("mode") == "stream":
+		event = tui.mouse.parse_token(key)
+		if event is not None:
+			if _stream_mouse(state, event):
+				return None
+			return _mouse(state, event)
 		return _stream_key(state, key)
 	if key == "ctrl-c":
 		return "quit"
@@ -114,9 +129,33 @@ def handle(state, key):
 	return _browse_key(state, key)
 
 
+def _resize(state, screen):
+	"""Force a full repaint and a child resize after a terminal size change.
+
+	`draw()` also notices the new size, but a live pane keeps its grid between
+	frames; on a resize the stale grid is dropped here so the next frame is a
+	full repaint, and the pane's size cache is cleared so `tui_stream.paint()`
+	re-issues the child's pty resize (#119). Returns True when it fired.
+	"""
+	if not screen.poll_resize():
+		return False
+	state["canvas"] = None
+	info = state.get("stream")
+	if info:
+		info["size"] = None
+	return True
+
+
 def _mouse(state, event):
 	"""Mouse press/wheel: select and activate left rows, drive right widgets."""
 	kind, x, y = event[0], event[1], event[2]
+	if kind == "move":
+		# Hover only shades a left-column row; it never moves focus or the
+		# marker, and every later move replaces the previous hovered row.
+		inside = x < state.get("left_width", 0)
+		state["hover"] = (state.get("left_hits", {}).get(y)
+						  if inside else None)
+		return None
 	if kind in ("wheel-up", "wheel-down"):
 		step = -1 if kind == "wheel-up" else 1
 		if x < state.get("left_width", 0):
@@ -153,6 +192,27 @@ def _mouse(state, event):
 	return None
 
 
+def _typing(state):
+	"""True while a mounted text field is being edited, so the frame ticks.
+
+	A focused field's cursor blinks (#122): the loop must repaint while it is
+	active, otherwise the cursor would freeze in whichever phase it was drawn.
+	"""
+	mode = state.get("mode")
+	if mode == "args":
+		return bool((state.get("args") or {}).get("editing"))
+	if mode != "options":
+		return False
+	options = state.get("options") or {}
+	if options.get("editing"):
+		return True
+	rows = options.get("rows") or []
+	focus = options.get("focus", 0)
+	if rows and 0 <= focus < len(rows) and rows[focus].get("kind") == "scrollback":
+		return bool(rows[focus]["control"].field.editing)
+	return False
+
+
 def fullscreen(records, actions, cap=None):
 	"""Run the launcher until quit or selection; returns a tuple or None."""
 	cap = cap or tui.detect()
@@ -174,6 +234,7 @@ def fullscreen(records, actions, cap=None):
 	with tui.Screen() as screen, tui.keys.raw_mode(), \
 			tui.mouse.reporting(screen.stream):
 		while True:
+			_resize(state, screen)
 			draw(screen, state, cap)
 			session = (state.get("stream") or {}).get("session")
 			if state.get("mode") == "stream" and session is not None:
@@ -182,6 +243,11 @@ def fullscreen(records, actions, cap=None):
 				# the frame loop painting while the child writes (or while the
 				# review pane waits for the child's exit to be noticed).
 				key = tui.keys.read_key(timeout=_FRAME_PAUSE)
+				batch = [] if key is None else [key]
+			elif _typing(state):
+				# An active text field repaints on its blink tick; the key, when
+				# one arrives, is consumed normally.
+				key = tui.keys.read_key(timeout=_BLINK_TICK)
 				batch = [] if key is None else [key]
 			else:
 				# One frame consumes the whole backlog: a held arrow repeats into
