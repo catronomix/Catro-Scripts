@@ -8,6 +8,7 @@ must capture pip output rather than leaking it into the panel.
 """
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -93,6 +94,19 @@ class ClassificationTests(unittest.TestCase):
 			self.assertTrue(installdeps.is_platform_only("msvcrt"))
 			self.assertFalse(installdeps.is_platform_only("fcntl"))
 
+	def test_classify_files_uses_each_importing_file(self):
+		root = tempfile.mkdtemp()
+		self.addCleanup(shutil.rmtree, root, True)
+		pkg = os.path.join(root, "probe")
+		os.makedirs(pkg)
+		entry = os.path.join(pkg, "__main__.py")
+		with open(os.path.join(pkg, "helper.py"), "w", encoding="utf-8") as f:
+			f.write("VALUE = 1\n")
+		installs, unknown = installdeps.classify_files(
+			{entry: {"helper", "totally_unreviewed"}})
+		self.assertEqual(installs, [])
+		self.assertEqual(unknown, ["totally_unreviewed"])
+
 
 class ScanScopeTests(unittest.TestCase):
 	"""Default scan is scripts/ only; tests require --include-dev."""
@@ -122,6 +136,31 @@ class ScanScopeTests(unittest.TestCase):
 			self.assertNotIn("__pycache__", parts)
 			self.assertNotIn(".devteam", parts)
 
+	def test_scan_collects_probe_main_and_excludes_only_installer(self):
+		root = tempfile.mkdtemp()
+		self.addCleanup(shutil.rmtree, root, True)
+		pkg = os.path.join(root, "probe")
+		os.makedirs(pkg)
+		entry = os.path.join(pkg, "__main__.py")
+		with open(entry, "w", encoding="utf-8") as handle:
+			handle.write("import requests\n")
+
+		found = installdeps.collect_imports(
+			[root], exclude=installdeps.__file__)
+		self.assertIn(entry, found)
+		self.assertIn("requests", found[entry])
+
+		# The installer's own file is skipped, but every other __main__.py is
+		# a package entrypoint and must be scanned.
+		repo_scan = installdeps.collect_imports(
+			[os.path.join(installdeps.REPO_ROOT, "scripts")],
+			exclude=installdeps.__file__)
+		self.assertNotIn(os.path.abspath(installdeps.__file__),
+						 {os.path.abspath(path) for path in repo_scan})
+		self.assertGreater(len(repo_scan), 1)
+		self.assertTrue(any(os.path.basename(path) == "__main__.py"
+							for path in repo_scan))
+
 
 class InstallCaptureTests(unittest.TestCase):
 	"""install_package captures pip output and returns only the failure tail."""
@@ -132,7 +171,12 @@ class InstallCaptureTests(unittest.TestCase):
 		self.assertTrue(success)
 		self.assertEqual(tail, [])
 		kwargs = run.call_args.kwargs
+		self.assertTrue(kwargs["check"])
 		self.assertTrue(kwargs["capture_output"])
+		self.assertEqual(
+			run.call_args.args[0],
+			[installdeps.sys.executable, "-m", "pip", "install", "Pillow"],
+		)
 
 	def test_failure_returns_last_lines(self):
 		error = subprocess.CalledProcessError(

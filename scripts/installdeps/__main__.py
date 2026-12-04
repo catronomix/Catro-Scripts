@@ -166,11 +166,6 @@ def ensure_pip(cap, log):
 	return True
 
 
-def get_script_directory():
-	"""Returns the checkout root that holds the scripts."""
-	return REPO_ROOT
-
-
 def get_imports_from_file(filepath, log=None):
 	"""Parses a Python file to find its absolute top-level imports."""
 	if log is None:
@@ -237,6 +232,26 @@ def classify_imports(import_names, filepath):
 	return installs, unknown
 
 
+def classify_files(imports_by_file):
+	"""Classify each file's imports with that file as the local-detection root.
+
+	Carrying the importing path keeps a package-local sibling (`scripts/foo/
+	helper.py` imported as `helper`) local instead of reporting it unknown.
+	Installs are de-duplicated by package; unknown names are de-duplicated.
+	"""
+	installs = []
+	unknown = set()
+	seen = set()
+	for file_path, names in imports_by_file.items():
+		file_installs, file_unknown = classify_imports(names, file_path)
+		for name, package in file_installs:
+			if package not in seen:
+				seen.add(package)
+				installs.append((name, package))
+		unknown.update(file_unknown)
+	return installs, sorted(unknown)
+
+
 def _tail(text, limit=5):
 	lines = [line for line in (text or "").splitlines() if line.strip()]
 	return lines[-limit:]
@@ -284,6 +299,23 @@ def _iter_files(root):
 		for filename in filenames:
 			if filename.lower().endswith(SCAN_EXTENSIONS):
 				yield os.path.join(folder, filename)
+
+
+def collect_imports(paths, exclude=None, log=None):
+	"""{file_path: imports} for every scanable file under `paths`.
+
+	`exclude` is one absolute path (the installer itself). Only that file is
+	skipped: every other file named `__main__.py` is a package entrypoint and
+	must still be scanned.
+	"""
+	excluded = os.path.abspath(exclude) if exclude else None
+	found = {}
+	for target_dir in paths:
+		for file_path in _iter_files(target_dir):
+			if excluded is not None and os.path.abspath(file_path) == excluded:
+				continue
+			found[file_path] = get_imports_from_file(file_path, log)
+	return found
 
 
 def parse_arguments():
@@ -376,25 +408,27 @@ def main():
 	if args.flag_packages:
 		explicit_packages.update(args.flag_packages)
 
-	scanned_imports = set()
+	scanned_imports = {}
 
 	# Determine scanning behavior
 	should_scan = not (explicit_packages and args.skip_scan)
 
 	if should_scan:
-		current_name = os.path.basename(__file__)
-		for target_dir in scan_paths(args):
-			if not os.path.isdir(target_dir):
+		scan_dirs = scan_paths(args)
+		for target_dir in scan_dirs:
+			if os.path.isdir(target_dir):
+				log("info", f"Scanning directory: {target_dir}")
+			else:
 				log("warn", f"Directory '{target_dir}' does not exist.")
-				continue
-			log("info", f"Scanning directory: {target_dir}")
-			for file_path in _iter_files(target_dir):
-				if os.path.basename(file_path) != current_name:
-					scanned_imports.update(get_imports_from_file(file_path, log))
+		scanned_imports = collect_imports(
+			[path for path in scan_dirs if os.path.isdir(path)],
+			exclude=__file__,
+			log=log,
+		)
 
 	# Resolve scanned imports against the reviewed map. Local modules and
 	# platform-gated stdlib drop out; unknown names are refused, never guessed.
-	installs, unknown = classify_imports(scanned_imports, __file__)
+	installs, unknown = classify_files(scanned_imports)
 	for name in unknown:
 		log("warn", f"Skipping unknown import '{name}' (no reviewed package).")
 
