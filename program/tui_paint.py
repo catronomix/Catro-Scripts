@@ -2,11 +2,26 @@
 """
 			LAUNCHER PAINT
 			==============
-The canvas frame: background, masthead, the three framed left sections with
-their scroll windows, the right pane for every mode, the footer and the
-cell-by-cell blit that honours styled runs.
+The canvas frame: background, masthead (the title band carries the CWD), the
+three framed left sections with their scroll windows, the right pane for every
+mode, the condensed footer and the cell-by-cell blit that honours styled runs.
+
+The footer is a condensed summary because it shares the last row with the
+panes; the full key map is this module's contract:
+
+	UP/DOWN		move through the active pane
+	ENTER/SPACE	open a script's args screen, run an action, or press a control
+	RIGHT		move into the right pane
+	LEFT		back out of the right pane (never quits)
+	H		toggle the help page for the focused item
+	E		edit the backing file in micro/nano/vim (or [tui] editor)
+	ESC		back out of a pane, or leave the launcher (forwarded to a child)
+	Q		leave the launcher (except while a text field is editing)
+	TAB		switch panes
+	UP/DOWN/PgUp/PgDn/HOME/END  scroll the embedded pane after a child exits
 """
 
+import os
 import re
 
 import tui
@@ -21,8 +36,9 @@ LEFT_MAX = 28
 LEFT_MIN = 20
 MIN_WIDTH = 52
 MIN_HEIGHT = 14
-FOOTER = ("UP/DOWN move   ENTER open   H help   E edit   TAB pane   "
-		  "mouse ready   ESC/Q quit")
+# One condensed line that still fits the launcher's minimum width; the full
+# key map lives in this module's docstring.
+FOOTER = "ARROWS move  ENTER open  H help  TAB pane  ESC quit"
 
 _ANSI = re.compile("(\x1b\\[[0-9;]*m)")
 
@@ -139,19 +155,29 @@ def _paint_left(canvas, state, width, top, height, cap):
 
 
 def _blit(canvas, x, y, text, limit=None):
-	"""Paint one styled string cell by cell, honouring its SGR runs."""
+	"""Paint one styled string cell by cell, honouring its SGR runs.
+
+	A cell carries the whole run it sits in, so the codes since the last reset
+	accumulate: a prefix that sets both fg and bg (and an attribute) must reach
+	the canvas together. Keeping only the last code lets the terminal's default
+	fg/bg show through - the persistent-yellow bug (#128) - because the dropped
+	half never reaches the renderer.
+	"""
 	column, style = int(x), ""
 	stop = canvas.width if limit is None else min(canvas.width, x + limit)
 	for token in _ANSI.split(str(text)):
 		if not token:
 			continue
 		if _ANSI.fullmatch(token):
-			style = None if token == tui.palette.RESET else token
+			if token == tui.palette.RESET:
+				style = ""
+			else:
+				style += token
 			continue
 		for char in token:
 			if column >= stop:
 				return
-			canvas.draw_char(column, y, char, style)
+			canvas.draw_char(column, y, char, style or None)
 			column += 1
 
 
@@ -206,11 +232,7 @@ def draw(screen, state, cap):
 	_background(canvas, cap)
 
 	header = tui.header(
-		"CATRO SCRIPTS",
-		"{} scripts, {} actions   focus: {}".format(
-			sum(1 for item in state["items"] if item["kind"] == "script"),
-			sum(1 for item in state["items"] if item["kind"] == "action"),
-			state.get("pane", "left")), width=width, cap=cap).splitlines()
+		"CATRO SCRIPTS  " + os.getcwd(), width=width, cap=cap).splitlines()
 	for offset, line in enumerate(header):
 		_blit(canvas, 0, offset, line, width)
 	body_y = len(header)

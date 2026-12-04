@@ -32,16 +32,15 @@ import tui
 import utils.scan as scan
 from utils.paths import REPO_ROOT
 
-# Indentation depth -> style data handed to tui.style(). The hexes are the
-# base-ANSI entries on purpose: each old raw code (1;37, 0;36, 0;32, 0;33, 0;31)
-# is exactly what the level-16 downgrade of these colours produces, so a
-# 16-colour terminal keeps the same palette it always had.
+# Indentation depth -> style data handed to tui.style(). Roles, never hexes:
+# depth is a reading aid, so it walks the accent/success/warn/error seam of the
+# active palette and every level (16 included) resolves through the theme.
 INDENT_STYLES = [
-	{"fg": "#C0C0C0", "bold": True},  # Level 0: bold white
-	{"fg": "#008080"},  # Level 1: cyan
-	{"fg": "#008000"},  # Level 2: green
-	{"fg": "#808000"},  # Level 3: yellow
-	{"fg": "#800000"},  # Level 4: red
+	{"fg": "fg", "bold": True},  # Level 0: body ink, emphasised
+	{"fg": "fg-accent"},  # Level 1
+	{"fg": "fg-success"},  # Level 2
+	{"fg": "fg-warn"},  # Level 3
+	{"fg": "fg-error"},  # Level 4
 ]
 
 BOX_WIDTH_FLOOR = 40
