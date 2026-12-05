@@ -144,9 +144,17 @@ class VTScreenTests(unittest.TestCase):
 		screen.feed(b"aaaaaa\r\nbbbbbb")
 		target = canvas(6, 2)
 		screen.blit(target)
+		# The first frame consumed every row, so a stale dirty set would make
+		# the `only` argument indistinguishable from a full repaint. Clear it
+		# and scribble over the row the child will not touch: a blit that
+		# ignores `only` repaints that row from pyte, while a dirty-only blit
+		# leaves the scribble in place.
+		screen.screen.dirty.clear()
+		for column in range(6):
+			target.draw_char(column, 0, "Z")
 		screen.feed(b"\r\x1b[2Kcccccc")
 		screen.blit(target, only=set(screen.screen.dirty))
-		self.assertEqual(target.region(0, 0, 6, 2), ["aaaaaa", "cccccc"])
+		self.assertEqual(target.region(0, 0, 6, 2), ["ZZZZZZ", "cccccc"])
 		self.assertEqual(screen.total, len(screen.lines()))
 
 	def test_truecolor_and_reverse_map_to_the_canvas_sgr(self):

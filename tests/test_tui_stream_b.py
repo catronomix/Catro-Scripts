@@ -120,6 +120,17 @@ class SessionTests(unittest.TestCase):
 		term.closed = True
 		self.assertTrue(wait_for(lambda: session.status == stream.EXITED))
 
+	def test_pending_tracks_output_the_draw_thread_has_not_fed(self):
+		term = FakePty([b"hi"])
+		session = stream.Session(spawn=lambda *a, **k: term)
+		self.assertFalse(session.pending)
+		self.assertTrue(session.start(["child"], 8, 1))
+		self.assertTrue(wait_for(lambda: session.pending))
+		session.feed()
+		self.assertFalse(session.pending)
+		term.closed = True
+		self.assertTrue(wait_for(lambda: session.status == stream.EXITED))
+
 	def test_a_start_failure_exposes_status_and_message(self):
 		def broken(*args, **kwargs):
 			raise conpty.TransportError("no pty here")
