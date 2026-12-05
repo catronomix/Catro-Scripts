@@ -56,6 +56,11 @@ from . import mouse
 
 ESCAPE_TIMEOUT = 0.05
 
+# Windows has no blocking key read without threads, so the console is polled;
+# the poll asks for what the caller's deadline still allows (bounded by this)
+# instead of always sleeping a fixed 10ms past a shorter wait.
+_WINDOWS_POLL = 0.01
+
 # Movement tokens share one axis each; `drain()` keeps only the latest per
 # axis so a repeat backlog cannot replay after the key is released.
 _AXIS = {"up": "vertical", "down": "vertical",
@@ -365,9 +370,13 @@ def _read_key_windows(timeout=None):
 	deadline = None if timeout is None else time.monotonic() + timeout
 	while True:
 		while not msvcrt.kbhit():
-			if deadline is not None and time.monotonic() >= deadline:
-				return None
-			time.sleep(0.01)
+			delay = _WINDOWS_POLL
+			if deadline is not None:
+				remaining = deadline - time.monotonic()
+				if remaining <= 0:
+					return None
+				delay = min(delay, remaining)
+			time.sleep(delay)
 		token = _windows_token(msvcrt)
 		if token is not _DROP:
 			return token
@@ -402,9 +411,10 @@ def _read_more_windows(msvcrt):
 	"""Next byte of a Windows escape sequence, or None after ESCAPE_TIMEOUT."""
 	deadline = time.monotonic() + ESCAPE_TIMEOUT
 	while not msvcrt.kbhit():
-		if time.monotonic() >= deadline:
+		remaining = deadline - time.monotonic()
+		if remaining <= 0:
 			return None
-		time.sleep(0.001)
+		time.sleep(min(_WINDOWS_POLL, remaining))
 	return msvcrt.getch().decode("latin-1", "ignore")
 
 

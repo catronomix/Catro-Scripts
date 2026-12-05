@@ -21,6 +21,10 @@ import shutil
 import sys
 
 from .sgr import SGR_RESET, _SGR_UNKNOWN, _emit_sgr, _sgr_state  # noqa: F401
+from . import trace
+
+# Erase sequences a frame must never carry: the pane owns every cell it wrote.
+_ERASES = ("\x1b[2J", "\x1b[J", "\x1b[K")
 
 
 def terminal_size(stream=None):
@@ -127,7 +131,8 @@ class Canvas:
 
 	def render(self, full=True):
 		"""Write one frame and flush: full repaint, or a changed-cell diff."""
-		if full or self._previous is None:
+		fresh = full or self._previous is None
+		if fresh:
 			frame = self._full_frame()
 		else:
 			frame = self._diff_frame()
@@ -135,6 +140,11 @@ class Canvas:
 		self._previous_colors = [row[:] for row in self._colors]
 		self.stream.write(frame)
 		self.stream.flush()
+		if trace.enabled():
+			trace.log("render", frame="full" if fresh else "diff",
+					  bytes=len(frame),
+					  erase=sum(frame.count(seq) for seq in _ERASES))
+			trace.dump("frame", frame)
 
 	def _full_frame(self):
 		out, active = ["\033[H"], _SGR_UNKNOWN

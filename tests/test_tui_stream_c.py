@@ -467,6 +467,44 @@ class LauncherPolishTests(unittest.TestCase):
 		self.assertIsNone(state["stream"]["size"])
 
 
+def _canvas_text(state):
+	canvas = state["canvas"]
+	return "\n".join("".join(row) for row in canvas._buffer)
+
+
+class StreamPanePersistenceTests(unittest.TestCase):
+	"""#151: a reused live canvas keeps what the child and the frame painted."""
+
+	def _stream_state(self, session):
+		state = _state()
+		state["mode"] = "stream"
+		state["pane"] = "right"
+		state["stream"] = {
+			"session": session, "choice": ("run", "script", "child", []),
+			"id": "child", "scroll": None, "page": 24, "size": None,
+			"dirty": True, "status": None, "painted": None, "cursor": None,
+			"frame_key": None, "exit_seen": False}
+		return state
+
+	def test_a_frame_with_no_dirty_rows_keeps_the_grid_and_the_frame(self):
+		session = RecordedSession()
+		session.screen = vtscreen.VTScreen(60, 10)
+		session.status = stream.RUNNING
+		state = self._stream_state(session)
+		screen = FakeScreen(100, 30)
+		session.chunks = [b"alpha\r\nbeta\r\n"]
+		tui_paint.draw(screen, state, _cap())
+		# The child ends: the status changes, but pyte has no new dirty row,
+		# so this frame has nothing to blit. It must keep the rows the canvas
+		# already holds, and the pane frame painted on the previous frame.
+		session.status = stream.EXITED
+		session.chunks = []
+		tui_paint.draw(screen, state, _cap())
+		text = _canvas_text(state)
+		for token in ("alpha", "beta", "TERMINAL: child"):
+			self.assertIn(token, text)
+
+
 class StreamDueTests(unittest.TestCase):
 	"""due() gates the repaint: an idle pane costs the loop no frame (#143)."""
 

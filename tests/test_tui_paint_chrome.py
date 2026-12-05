@@ -142,9 +142,27 @@ class FooterTest(unittest.TestCase):
 			self.assertIn(token, doc)
 
 
+class FrameMemoTest(unittest.TestCase):
+	"""#150/#152: one paint resolves the theme selection once, not per style."""
+
+	def test_a_frame_resolves_the_selection_once_not_per_styled_run(self):
+		"""A frame reads the theme files per distinct read, never per cell.
+
+		Without a frame memo every `style`/`prefix` call re-read the selection,
+		so one launcher frame stat-ed `theme.ini` and `config.ini` about a
+		hundred times (#150). The three reads that remain are the frame's
+		selection, its properties and its look - they do not grow with the
+		number of styled runs.
+		"""
+		from tui import theme_engine
+		with mock.patch.object(theme_engine, "selection",
+							   wraps=theme_engine.selection) as selection:
+			tui_paint.draw(FakeScreen(), _state(), TRUE)
+		self.assertLessEqual(selection.call_count, 3)
+
+
 class CursorParkTest(unittest.TestCase):
 	"""#139: a frame must never leave the hardware cursor in the corner.
-
 	A full frame's last cell is the terminal's bottom-right wrap cell, so the
 	cursor lands exactly there between frames. A host that reveals the hidden
 	cursor then blinks a stray one in the corner; every frame hides it again and

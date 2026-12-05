@@ -40,11 +40,13 @@ test may reach keep resolving at their old path.
 
 A full-screen painter resolves the same look hundreds of times per frame, so
 `begin_frame()`/`end_frame()` memoize the look palette, the selection and the
-properties for one paint (`tui.editorpaint` brackets each). Outside a frame
-nothing is memoized, keeping the engine's mtime-keyed freshness.
+properties for one paint (`tui.editorpaint` and the launcher frame bracket
+each). Outside a frame nothing is memoized, keeping the engine's mtime-keyed
+freshness.
 """
 
 import os
+from contextlib import contextmanager
 
 from . import caps, theme_engine
 from .color_levels import (_BASE16, _CUBE, _NEAREST, _XTERM256,  # noqa: F401
@@ -64,6 +66,16 @@ def end_frame():
 	"""Drop the frame memo; idempotent and safe outside a frame."""
 	global _FRAME
 	_FRAME = None
+
+
+@contextmanager
+def frame():
+	"""Bracket one paint: the memo is dropped on the way out, whatever ran."""
+	begin_frame()
+	try:
+		yield
+	finally:
+		end_frame()
 
 
 def _memo(key, build):

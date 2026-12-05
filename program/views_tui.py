@@ -60,6 +60,7 @@ import time
 
 import tui
 import tui.mouse
+import tui.trace
 
 from program import dispatch
 from program.tui_args import (_args_argv, _args_key, _args_panel,
@@ -347,14 +348,17 @@ def fullscreen(records, actions, cap=None):
 				_resize(state, screen)
 				session = (state.get("stream") or {}).get("session")
 				live = state.get("mode") == "stream" and session is not None
+				drew = False
 				if not live:
 					draw(screen, state, cap)
+					drew = True
 				elif _stream_due(state, session):
 					# An idle pane skips the repaint entirely (#143); the state
 					# flags and the queue peek above decide, not a fixed tick.
 					state["stream"]["dirty"] = False
 					state["stream"]["status"] = session.status
 					draw(screen, state, cap)
+					drew = True
 				if live:
 					# Char-forward: a live pane reads one key at a time and never
 					# coalesces or replays a burst into the child. Output paints
@@ -367,6 +371,9 @@ def fullscreen(records, actions, cap=None):
 						timeout = _MIN_FRAME - elapsed
 					key = tui.keys.read_key(timeout=timeout)
 					batch = [] if key is None else [key]
+					tui.trace.log("tick", live=1, drew=int(drew),
+								  wait=round(timeout, 3),
+								  ms=round(elapsed * 1000, 2))
 				elif _typing(state):
 					# An active text field repaints on its blink tick; the key,
 					# when one arrives, is consumed normally.

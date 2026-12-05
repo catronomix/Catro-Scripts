@@ -40,9 +40,11 @@ mid-stream (#137).
 """
 
 import sys
+import time
 
 import tui
 import tui.mouse
+import tui.trace
 
 from program import dispatch, stream, stream_options
 from program.tui_browse import _ink
@@ -248,6 +250,8 @@ def _ensure_size(session, info, columns, lines):
 	"""Resize the child when the pane's interior changed."""
 	if info.get("size") == (columns, lines):
 		return
+	tui.trace.log("resize", columns=columns, lines=lines,
+				  previous=str(info.get("size")))
 	info["size"] = (columns, lines)
 	info["painted"] = None
 	session.resize(columns, lines)
@@ -267,6 +271,7 @@ def due(state, session):
 
 def paint(canvas, state, x, y, width, height, cap, blit):
 	"""Paint the streaming pane: frame, live grid, or the start-failure button."""
+	started = time.monotonic()
 	info = state["stream"]
 	session = info["session"]
 	info["origin"] = (x, y)
@@ -278,7 +283,8 @@ def paint(canvas, state, x, y, width, height, cap, blit):
 		session.feed()
 	rows = max(0, height - 2)
 	frame_key = (canvas, x, y, width, height, cap.level, info["id"])
-	if info.get("frame_key") != frame_key:
+	redrawn = info.get("frame_key") != frame_key
+	if redrawn:
 		# The frame is static chrome: paint it once per canvas/geometry, not
 		# on every live frame that only repaints the child's cells.
 		info["frame_key"] = frame_key
@@ -288,6 +294,7 @@ def paint(canvas, state, x, y, width, height, cap, blit):
 			blit(canvas, x, y + offset, line, width)
 	if session.status == stream.START_FAILED:
 		_paint_failure(canvas, session, x + 1, y + 1, width - 2, rows, cap, blit)
+		_trace_paint(info, session, None, started, redrawn, None, None)
 		return
 	page = max(1, min(lines, rows))
 	info["page"] = page
@@ -318,6 +325,23 @@ def paint(canvas, state, x, y, width, height, cap, blit):
 		if offset == last:
 			info["cursor"] = cursor
 			_draw_cursor(canvas, session, x + 1, y + 1, width - 2, page, cap)
+		_trace_paint(info, session, only, started, redrawn, page, offset)
+
+
+def _trace_paint(info, session, only, started, redrawn, page, offset):
+	"""One trace line per pane paint: what was asked, drawn and how long."""
+	if not tui.trace.enabled():
+		return
+	screen = getattr(session, "screen", None)
+	grid = getattr(screen, "screen", None)
+	tui.trace.log(
+		"pane", id=info["id"], status=session.status,
+		frame="redraw" if redrawn else "keep",
+		dirty="full" if only is None else len(only),
+		page=page, offset=offset,
+		lines=None if grid is None else grid.lines,
+		hist=None if grid is None else len(grid.history.top),
+		ms=round((time.monotonic() - started) * 1000, 2))
 
 
 def _cursor_row(session):
