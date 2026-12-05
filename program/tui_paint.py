@@ -15,12 +15,19 @@ The frame ends in the terminal's bottom-right wrap cell, so `draw()` hides the
 hardware cursor again and parks it at home after every paint: a host that
 reveals the hidden cursor must never blink it in that corner (#139). The
 painted field caret is a canvas cell and is untouched.
+
+A live embedded pane keeps its canvas between frames, so the masthead, the left
+column and the bottom line are only rebuilt when one of their inputs changes;
+the pane's own frame and the child's rows are the only cells a busy frame
+repaints, and the canvas is never re-filled under them (#151/#152).
 """
 
 import os
 import re
+import time
 
 import tui
+import tui.trace
 
 from program.tui_args import _args_rows_body
 from program.tui_browse import _browse_rows, _history_rows, _help_rows, _row
@@ -239,7 +246,18 @@ def _bottom_context(state):
 
 
 def draw(screen, state, cap):
-	"""Paint one frame on `screen`; the grid is sized from the real terminal."""
+	"""Paint one frame on `screen`; the grid is sized from the real terminal.
+
+	The whole frame is one palette frame: every `style`/`prefix` call inside it
+	reuses one theme selection/document read instead of stat-ing the theme and
+	config files per colour (#150).
+	"""
+	with tui.palette.frame():
+		_draw_frame(screen, state, cap)
+
+
+def _draw_frame(screen, state, cap):
+	started = time.monotonic()
 	width = max(1, screen.size()[0])
 	height = max(1, screen.size()[1])
 	if width < MIN_WIDTH or height < MIN_HEIGHT:
@@ -247,27 +265,52 @@ def draw(screen, state, cap):
 			"warn", "Terminal too small; resize to at least {}x{} or press "
 			"ESC.".format(MIN_WIDTH, MIN_HEIGHT), cap=cap) + "\n")
 		screen.flush()
+		tui.trace.log("draw", ms=round((time.monotonic() - started) * 1000, 2),
+					  too_small=1)
 		return
 	_ensure(state)
 	streaming = state.get("mode") == "stream"
 	canvas = state.get("canvas")
-	if not streaming or canvas is None or canvas.width != width \
-			or canvas.height != height or canvas.stream is not screen:
+	reused = (streaming and canvas is not None and canvas.width == width
+			  and canvas.height == height and canvas.stream is screen)
+	if not reused:
 		# Only a live pane reuses its grid, so its per-frame diff can be cells
 		# that changed; every other draw repaints from scratch as before.
 		canvas = tui.Canvas(width, height, stream=screen)
 		state["canvas"] = canvas if streaming else None
-	_background(canvas, cap)
+		# A reused live canvas keeps the frame it already holds: re-filling it
+		# would blank the pane chrome (painted once per geometry) and every
+		# child row the dirty-row blit does not happen to repaint (#151).
+		_background(canvas, cap)
 
-	header = tui.header(
-		"CATRO SCRIPTS  " + os.getcwd(), width=width, cap=cap).splitlines()
-	if not cap.plain:
-		# The launcher's masthead is the title band alone (#135): the divider
-		# row other pages keep is spent on the panels instead.
-		header.pop()
-	for offset, line in enumerate(header):
-		_blit(canvas, 0, offset, line, width)
-	body_y = len(header)
+	info = state.get("stream") or {}
+	session = info.get("session")
+	# While a child streams, the masthead, the left column and the shortcut
+	# line cannot change: the live pane consumes every key and the launcher
+	# drops every mouse event outside the grid. They are rebuilt only when one
+	# of these inputs moves, so a live frame pays for the pane alone (#152).
+	chrome_key = ((canvas, width, height, cap.level, cap.plain, cap.unicode,
+				   state.get("mode"), state.get("pane"), state.get("focus"),
+				   state.get("hover"), state.get("help"), os.getcwd(),
+				   None if session is None else session.status)
+				  if streaming else None)
+	stale = chrome_key is None or state.get("chrome_key") != chrome_key
+	if chrome_key is not None:
+		state["chrome_key"] = chrome_key
+	else:
+		state.pop("chrome_key", None)
+	if stale:
+		header = tui.header(
+			"CATRO SCRIPTS  " + os.getcwd(), width=width, cap=cap).splitlines()
+		if not cap.plain:
+			# The launcher's masthead is the title band alone (#135): the divider
+			# row other pages keep is spent on the panels instead.
+			header.pop()
+		for offset, line in enumerate(header):
+			_blit(canvas, 0, offset, line, width)
+		body_y = state["body_y"] = len(header)
+	else:
+		body_y = state["body_y"]
 	body_height = max(3, height - body_y - 1)
 
 	left_width = min(LEFT_MAX, max(LEFT_MIN, width // 3))
@@ -277,12 +320,16 @@ def draw(screen, state, cap):
 	state["right_height"] = body_height
 	state["cap"] = cap
 
-	_paint_left(canvas, state, left_width, body_y, body_height, cap)
+	if stale:
+		_paint_left(canvas, state, left_width, body_y, body_height, cap)
 	_paint_right(canvas, state, left_width + 1, body_y, right_width,
 				 body_height, cap)
-	context, status = _bottom_context(state)
-	tui.bottomline.paint(canvas, context, width, cap, status=status)
+	if stale:
+		context, status = _bottom_context(state)
+		tui.bottomline.paint(canvas, context, width, cap, status=status)
 	canvas.render(full=not streaming)
+	tui.trace.log("draw", ms=round((time.monotonic() - started) * 1000, 2),
+				  canvas="reuse" if reused else "new")
 	# A frame's last cell is the terminal's bottom-right wrap cell, so the
 	# hardware cursor parks exactly in the corner between frames (#139). A
 	# host that reveals the hidden cursor would blink it there; hide it again

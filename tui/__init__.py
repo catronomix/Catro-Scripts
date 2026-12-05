@@ -38,6 +38,7 @@ Layout:
 	pager     paged output
 	hyperlink OSC 8 clickable links (wrap/supported/paint/is_openable)
 	loop      FrameLoop, ScreensaverHost
+	trace     opt-in frame/ptty trace (CATRO_TUI_TRACE)
 
 Importing this package is inert: no printing, no config write, no terminal mode
 change, no third-party import. Submodules keep their module names as attributes
@@ -52,7 +53,7 @@ Usage:
 	from tui import caps, palette, table
 """
 
-from . import bottomline, canvas, caps, chrome, chrome_controls, chrome_panels, color_levels, color_math, colorpicker, colorpicker_panel, config, console_break, hyperlink, keys, loop, mouse, output, overwrite, palette, pager, progress, prompts, screen, sgr, table, table_glyphs, text, vtinput, widgetkit, widgets
+from . import bottomline, canvas, caps, chrome, chrome_controls, chrome_panels, color_levels, color_math, colorpicker, colorpicker_panel, config, console_break, hyperlink, keys, loop, mouse, output, overwrite, palette, pager, progress, prompts, screen, sgr, table, table_glyphs, text, trace, vtinput, widgetkit, widgets
 from .caps import Capabilities, detect, init_ansi, require_tty
 from .chrome import (button, field, fill, header, menu, panel, rule, scrollbar,
 					 status, status_panel)
@@ -78,7 +79,7 @@ __all__ = [
 	"color_levels", "color_math", "colorpicker", "config", "console_break",
 	"keys", "loop",
 	"hyperlink", "mouse", "output", "overwrite", "palette", "pager", "progress",
-	"prompts", "screen", "table", "table_glyphs", "text", "vtinput",
+	"prompts", "screen", "table", "table_glyphs", "text", "trace", "vtinput",
 	"widgetkit", "widgets",
 	"Capabilities", "detect", "init_ansi", "require_tty",
 	"OverwriteGate",

@@ -48,6 +48,8 @@ import subprocess
 import threading
 import time
 
+from tui import trace
+
 IDLE = "idle"
 RUNNING = "running"
 EXITED = "exited"
@@ -144,13 +146,18 @@ class Session:
 	def feed(self):
 		"""Drain the queue into the screen; return how many bytes were consumed."""
 		total = 0
+		chunks = 0
 		while True:
 			chunk = self.poll()
 			if chunk is None:
+				if total and trace.enabled():
+					trace.log("feed", bytes=total, chunks=chunks)
 				return total
 			if self.screen is not None:
 				self.screen.feed(chunk)
+			trace.dump("child", chunk)
 			total += len(chunk)
+			chunks += 1
 
 	def write(self, data):
 		"""Forward bytes to the child; False when it is not running.

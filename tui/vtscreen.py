@@ -42,6 +42,7 @@ from collections import defaultdict, deque
 import pyte
 
 from .color_levels import _sgr as _level_sgr
+from . import trace
 
 # Alt-screen private modes, as pyte parses them before shifting.
 _ALT_MODES = frozenset((47, 1047, 1049))
@@ -139,6 +140,7 @@ class VTScreen:
 			total = history_len + screen.lines
 			start = max(0, min(int(offset), max(0, total - height)))
 			indexes = range(start, min(start + height, total))
+		painted = 0
 		for position, index in enumerate(indexes):
 			row = index if offset is None else index - history_len
 			if row < 0:
@@ -151,6 +153,11 @@ class VTScreen:
 				cell = line[column]
 				canvas.draw_char(x + column, y + position, cell.data,
 								 _sgr(cell, level))
+			painted += 1
+		if trace.enabled():
+			trace.log("blit", x=x, y=y, width=width, height=height,
+					  offset=offset, only=None if only is None else len(only),
+					  rows=painted, cells=painted * width)
 
 
 class _Screen(pyte.HistoryScreen):

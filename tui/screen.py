@@ -22,7 +22,7 @@ import signal
 import sys
 from contextlib import contextmanager
 
-from . import canvas, caps, palette
+from . import canvas, caps, palette, trace
 from .canvas import Canvas, SGR_RESET, TerminalRenderer, terminal_size  # noqa: F401
 
 ALT_SCREEN_ON = "\033[?1049h"
@@ -63,6 +63,7 @@ class Screen:
 		"""Alt screen on, cursor hidden, cleared and homed; no-op off a tty."""
 		if not _isatty(self.stream):
 			return self
+		trace.log("clear", source="enter")
 		self.stream.write(ALT_SCREEN_ON + CURSOR_HIDE + CLEAR_HOME)
 		self.stream.flush()
 		self.entered = True
@@ -88,6 +89,7 @@ class Screen:
 		return self
 
 	def clear(self):
+		trace.log("clear", source="clear")
 		self.write(CLEAR_HOME)
 		return self
 
@@ -105,6 +107,7 @@ class Screen:
 		if cap.level == "none":
 			return self
 		width, height = self.size()
+		trace.log("clear", source="fill", width=width, height=height)
 		row = (palette.prefix(bg=role, cap=cap) + " " * width
 			   + palette.RESET)
 		self.write(CLEAR_HOME + "\n".join([row] * height))
