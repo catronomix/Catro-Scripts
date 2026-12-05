@@ -268,6 +268,46 @@ class StreamKeyTests(unittest.TestCase):
 		self.assertIsNone(self.state["stream"])
 		self.assertTrue(self.session.closed)
 
+	def test_enter_and_space_are_inert_after_the_child_exits(self):
+		self.session.status = stream.EXITED
+		self.assertIsNone(views_tui.handle(self.state, "enter"))
+		self.assertIsNone(views_tui.handle(self.state, "space"))
+		self.assertEqual(self.state["mode"], "stream")
+		self.assertIsNotNone(self.state["stream"])
+		self.assertIsNone(views_tui.handle(self.state, "left"))
+		self.assertEqual(self.state["mode"], "browse")
+		self.assertIsNone(self.state["stream"])
+
+	def test_held_enter_across_the_exit_never_runs_the_item_twice(self):
+		# A held ENTER is one repeat burst: it started the run, the child
+		# exited during it, and the rest must be dropped at the exit - never
+		# fed back into the browse pane, where ENTER would run the item again.
+		self.session.status = stream.EXITED
+		outcomes = [views_tui.handle(self.state, "enter") for _ in range(6)]
+		self.assertEqual([outcome for outcome in outcomes if outcome is not None], [])
+		self.assertEqual(self.state["mode"], "stream")
+		self.assertIsNotNone(self.state["stream"])
+
+	def test_the_exit_transition_drains_the_buffered_keys_once(self):
+		self.session.status = stream.EXITED
+		with mock.patch.object(tui.keys, "drain", return_value=[]) as drained:
+			tui_stream._stream_key(self.state, "enter")
+			tui_stream._stream_key(self.state, "space")
+			tui_stream._stream_key(self.state, "up")
+			self.assertEqual(drained.call_count, 1)
+			tui_stream._stream_key(self.state, "esc")
+		self.assertEqual(self.state["mode"], "browse")
+
+	def test_a_console_break_kills_a_live_child_and_is_claimed(self):
+		self.assertTrue(tui_stream.on_break(self.state))
+		self.assertEqual(self.session.kills, 1)
+		self.assertEqual(self.session.status, stream.KILLED)
+		self.assertFalse(tui_stream.on_break(self.state))
+
+	def test_a_console_break_without_a_session_is_unclaimed(self):
+		self.assertFalse(tui_stream.on_break({"stream": None}))
+		self.assertFalse(tui_stream.on_break({}))
+
 	def test_paint_feeds_and_propagates_pane_resizes(self):
 		self.session.chunks.append(b"hello")
 		_draw(self.state)

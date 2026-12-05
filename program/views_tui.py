@@ -23,6 +23,8 @@ Keys:
 	Q		leave the launcher (except while a text field is editing)
 	TAB		switch panes
 	UP/DOWN/PgUp/PgDn/HOME/END  scroll the embedded pane after a child exits
+	LEFT/ESC	the only keys that leave the review pane; ENTER/SPACE are
+			inert there so a held key cannot run the item twice (#145)
 	MOUSE		hover shades a row; left press selects/activates (a script
 			with arguments opens its args screen, one without runs, the
 			same as ENTER); right press only selects, showing the short
@@ -37,8 +39,9 @@ The `[tui] inline_terminal` / `tui_terminal` options switch a run from "leave
 the launcher and exit to the shell" to "run it on a real pseudo-terminal in the
 right pane", matched to whether the script imports `tui`. Embedded runs always
 stream: keys are forwarded to the child, the VT screen is repainted every
-frame, and PAUSE or Ctrl-Q kills the child's tree. A start failure shows the
-transport error with a "Run in shell" button instead.
+frame, and PAUSE, Ctrl-Pause (a console CTRL_BREAK event) or Ctrl-Q kills the
+child's tree. A start failure shows the transport error with a "Run in shell"
+button instead.
 
 Options and history panes read and write `config.ini` through `tui.config`;
 the options Theme control writes `theme.ini` through `tui.theme_engine`.
@@ -75,7 +78,8 @@ from program.tui_options import (LOOKS, _cycle_text, _options_key,
 								 _options_save)
 from program.tui_stream import (FRAME_PAUSE as _FRAME_PAUSE,
 								_scroll as _stream_scroll, _stream_key,
-								_stream_mouse, _stream_run, due as _stream_due)
+								_stream_mouse, _stream_run, due as _stream_due,
+								on_break as _stream_break)
 from program.tui_paint import (LEFT_MAX, LEFT_MIN, MIN_HEIGHT,
 							   MIN_WIDTH, _ANSI, _background, _blit, _entries,
 							   _left_sections, _paint_left, _paint_panel,
@@ -290,7 +294,8 @@ def fullscreen(records, actions, cap=None):
 	}
 	result = None
 	with tui.screen.crash_guard(), tui.Screen() as screen, \
-			tui.keys.raw_mode(), tui.mouse.reporting(screen.stream):
+			tui.keys.raw_mode(), tui.mouse.reporting(screen.stream), \
+			tui.console_break.guard(lambda: _stream_break(state)):
 		try:
 			while True:
 				frame_at = time.monotonic()

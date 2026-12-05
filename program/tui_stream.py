@@ -13,16 +13,23 @@ Input is char-forward by default: `_stream_key()` encodes one token through
 while the session is live. The two local kill chords (`pause`, `ctrl-q`) are
 checked first and never forwarded - they kill the child tree immediately. A
 plain Pause is the chord too because a Windows terminal cannot report Ctrl on
-that scan code; `tui.bottomline` carries the running hint.
+that scan code; with VT input on, the console emits Pause as the SUB byte, the
+same one Ctrl-Z produces, so Ctrl-Z is the chord on that path (#144). Ctrl-Pause
+never becomes a key token at all (Windows raises
+CTRL_BREAK), so `on_break()` is the hook `tui.console_break` calls to kill the
+same child from that control event. `tui.bottomline` carries the running hint.
 
 When the child ends (exit or kill) the pane keeps the screen for review:
-UP/DOWN, PgUp/PgDn, Home and End scroll the `VTScreen` history; ENTER, SPACE,
-ESC, LEFT or Q returns to the launcher. The pane paints no hint row of its
-own: both the running hint and the exit line come from `tui.bottomline`, so the
-child's grid gets the whole panel interior. A start failure is owned here too:
-the pane paints the transport error and a "Run in shell" button, and pressing
-it returns the `shell-run` choice so the launcher exits and runs the command in
-the shell directly.
+UP/DOWN, PgUp/PgDn, Home and End scroll the `VTScreen` history; only LEFT and
+ESC leave the pane for the launcher. ENTER and SPACE are inert there on
+purpose (#145): a held ENTER is one repeat burst, so the keys still queued
+when the exit is noticed are dropped once and the rest can never fall through
+to the browse pane and run the item a second time. The pane paints no hint row
+of its own: both the running hint and the exit line come from `tui.bottomline`,
+so the child's grid gets the whole panel interior. A start failure is owned
+here too: the pane paints the transport error and a "Run in shell" button, and
+pressing it returns the `shell-run` choice so the launcher exits and runs the
+command in the shell directly.
 
 Mouse input follows the pane border: a press, wheel notch or motion inside the
 child's grid is re-encoded as an SGR sequence and written to the child - but
@@ -96,7 +103,8 @@ def _stream_run(state, choice):
 	state["stream"] = {"session": session, "choice": choice, "id": name,
 					   "scroll": None, "page": lines, "size": None,
 					   "dirty": True, "status": None, "painted": None,
-					   "cursor": None, "frame_key": None}
+					   "cursor": None, "frame_key": None,
+					   "exit_seen": False}
 	state["mode"] = "stream"
 	state["pane"] = "right"
 	if not remember(kind, name):
@@ -142,6 +150,24 @@ def _scroll(info, session, key):
 	info["scroll"] = None if offset >= last else max(0, offset)
 
 
+def _drop_pending():
+	"""Discard every key already queued, without coalescing or acting on it."""
+	tui.keys.drain(lambda: tui.keys.read_key(timeout=0))
+
+
+def _discard_at_exit(info):
+	"""Drop the held-key backlog once, on the frame that notices the exit.
+
+	The keys buffered before the child died belong to the console the user was
+	watching; replaying them into the review pane (or worse, into browse after
+	it leaves) is what could press ENTER again (#145).
+	"""
+	if info.get("exit_seen"):
+		return
+	info["exit_seen"] = True
+	_drop_pending()
+
+
 def _stream_key(state, key):
 	"""One pane key: kill chords first, then child bytes, then review keys."""
 	info = state.get("stream")
@@ -163,12 +189,30 @@ def _stream_key(state, key):
 		if data:
 			session.write(data)
 		return None
+	_discard_at_exit(info)
 	if key in _SCROLL_KEYS:
 		_scroll(info, session, key)
 		return None
-	if key in ("enter", "space", "esc", "left", "q"):
+	if key in ("esc", "left"):
+		# A held ESC/LEFT repeats into browse the same way ENTER would; the
+		# pane is being left, so nothing queued for it may act there.
+		_drop_pending()
 		_leave(state)
 	return None
+
+
+def on_break(state):
+	"""A console Ctrl-Pause: kill the live child; True when it was handled.
+
+	Called from the console control thread, so it only flips the session into
+	its kill path (`kill_tree` starts its own daemon thread). Without a live
+	stream the event is left to the default handler.
+	"""
+	session = (state.get("stream") or {}).get("session")
+	if session is None or not session.alive:
+		return False
+	session.kill_tree()
+	return True
 
 
 def _stream_mouse(state, event):

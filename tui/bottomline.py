@@ -53,8 +53,8 @@ TEXTS = {
 	"options": "TAB next  ENTER change  LEFT saves and leaves",
 	"args": "UP/DOWN row  TAB edit  ENTER run  LEFT back",
 	"args_edit": "ENTER done  ESC cancel  UP/DOWN leave field",
-	"stream": "Child has the keys; PAUSE/Ctrl-Q kills it.",
-	"stream_exited": "{}: scroll to review; ENTER or ESC returns.",
+	"stream": "Child has the keys; PAUSE/Ctrl-Pause/Ctrl-Q kills it.",
+	"stream_exited": "{}: scroll to review; LEFT or ESC returns.",
 	"stream_failed": "ENTER runs in shell; ESC returns.",
 }
 
