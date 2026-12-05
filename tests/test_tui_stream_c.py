@@ -427,6 +427,28 @@ class LauncherPolishTests(unittest.TestCase):
 		self.assertIsNone(state["stream"]["size"])
 
 
+class StreamDueTests(unittest.TestCase):
+	"""due() gates the repaint: an idle pane costs the loop no frame (#143)."""
+
+	def test_an_unchanged_live_pane_is_not_due(self):
+		session = mock.Mock(status=stream.RUNNING, pending=False)
+		state = {"canvas": object(),
+				 "stream": {"dirty": False, "status": stream.RUNNING}}
+		self.assertFalse(tui_stream.due(state, session))
+
+	def test_each_change_makes_the_frame_due(self):
+		for label, info, canvas, status, pending in (
+				("dirty", {"dirty": True}, object(), stream.RUNNING, False),
+				("new canvas", {}, None, stream.RUNNING, False),
+				("status", {}, object(), stream.EXITED, False),
+				("queued output", {}, object(), stream.RUNNING, True)):
+			with self.subTest(label):
+				state = {"canvas": canvas, "stream": dict(
+					{"dirty": False, "status": stream.RUNNING}, **info)}
+				session = mock.Mock(status=status, pending=pending)
+				self.assertTrue(tui_stream.due(state, session))
+
+
 class ScrollbackMountTests(unittest.TestCase):
 	def setUp(self):
 		self.folder = tempfile.TemporaryDirectory()

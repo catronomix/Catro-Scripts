@@ -94,7 +94,9 @@ def _stream_run(state, choice):
 	else:
 		session.start(argv, columns, lines)
 	state["stream"] = {"session": session, "choice": choice, "id": name,
-					   "scroll": None, "page": lines, "size": None}
+					   "scroll": None, "page": lines, "size": None,
+					   "dirty": True, "status": None, "painted": None,
+					   "cursor": None, "frame_key": None}
 	state["mode"] = "stream"
 	state["pane"] = "right"
 	if not remember(kind, name):
@@ -128,6 +130,7 @@ def _scroll(info, session, key):
 	page = max(1, info.get("page") or 1)
 	total = session.screen.total if session.screen is not None else 0
 	last = max(0, total - page)
+	info["dirty"] = True
 	if key == "home":
 		offset = 0
 	elif key == "end":
@@ -202,7 +205,20 @@ def _ensure_size(session, info, columns, lines):
 	if info.get("size") == (columns, lines):
 		return
 	info["size"] = (columns, lines)
+	info["painted"] = None
 	session.resize(columns, lines)
+
+
+def due(state, session):
+	"""Whether a live pane's next frame could differ from the last one (#143).
+
+	An idle pane returns False, so the launcher loop skips the whole draw
+	instead of repainting an unchanged grid at the tick rate.
+	"""
+	info = state.get("stream") or {}
+	return bool(info.get("dirty") or state.get("canvas") is None
+				or info.get("status") != session.status
+				or session.pending)
 
 
 def paint(canvas, state, x, y, width, height, cap, blit):
@@ -217,17 +233,23 @@ def paint(canvas, state, x, y, width, height, cap, blit):
 		# queued before the pump notices the child is gone.
 		session.feed()
 	rows = max(0, height - 2)
-	frame = tui.panel("TERMINAL: " + info["id"], [""] * rows, width=width,
-					  cap=cap, active=True)
-	for offset, line in enumerate(frame.splitlines()[:height]):
-		blit(canvas, x, y + offset, line, width)
+	frame_key = (canvas, x, y, width, height, cap.level, info["id"])
+	if info.get("frame_key") != frame_key:
+		# The frame is static chrome: paint it once per canvas/geometry, not
+		# on every live frame that only repaints the child's cells.
+		info["frame_key"] = frame_key
+		frame = tui.panel("TERMINAL: " + info["id"], [""] * rows, width=width,
+						  cap=cap, active=True)
+		for offset, line in enumerate(frame.splitlines()[:height]):
+			blit(canvas, x, y + offset, line, width)
 	if session.status == stream.START_FAILED:
 		_paint_failure(canvas, session, x + 1, y + 1, width - 2, rows, cap, blit)
 		return
 	page = max(1, min(lines, rows))
 	info["page"] = page
 	if session.screen is not None:
-		total = session.screen.total
+		screen = session.screen
+		total = screen.total
 		last = max(0, total - page)
 		offset = info.get("scroll")
 		if offset is None:
@@ -236,10 +258,45 @@ def paint(canvas, state, x, y, width, height, cap, blit):
 			offset = max(0, min(int(offset), last))
 			if offset >= last:
 				info["scroll"] = None  # re-latch tail-follow at the bottom
-		session.screen.blit(canvas, x + 1, y + 1, width - 2, page,
-							offset=offset, level=cap.level)
+		only = _dirty_rows(canvas, info, screen, width, page, offset, last,
+						   cap.level)
+		cursor = _cursor_row(session)
+		if only is not None:
+			old = info.get("cursor")
+			if old is not None:
+				only.add(old)
+			if cursor is not None:
+				only.add(cursor)
+		screen.blit(canvas, x + 1, y + 1, width - 2, page,
+					offset=offset, level=cap.level, only=only)
+		if page >= screen.screen.lines:
+			screen.screen.dirty.clear()
 		if offset == last:
+			info["cursor"] = cursor
 			_draw_cursor(canvas, session, x + 1, y + 1, width - 2, page, cap)
+
+
+def _cursor_row(session):
+	"""The grid row the child's cursor sits on, or None while it is hidden."""
+	if session.status != stream.RUNNING or session.screen is None:
+		return None
+	cursor = session.screen.cursor
+	return None if cursor is None else cursor[1]
+
+
+def _dirty_rows(canvas, info, screen, width, page, offset, last, level):
+	"""The grid rows this frame must repaint, or None for the full viewport.
+
+	A tail view of an unchanged pane reuses pyte's dirty-row set, so only the
+	rows the child wrote are blitted. Scrolling, a resize, a new canvas or a
+	colour-level change repaints every row.
+	"""
+	geometry = (canvas, screen, width, page, offset, last, level)
+	previous = info.get("painted")
+	info["painted"] = geometry
+	if previous != geometry or offset != last:
+		return None
+	return set(screen.screen.dirty)
 
 
 def _draw_cursor(canvas, session, x, y, width, height, cap):

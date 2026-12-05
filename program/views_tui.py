@@ -53,6 +53,7 @@ The frame lives in `program.tui_paint`, the panes in `tui_browse`,
 """
 
 import sys
+import time
 
 import tui
 import tui.mouse
@@ -74,7 +75,7 @@ from program.tui_options import (LOOKS, _cycle_text, _options_key,
 								 _options_save)
 from program.tui_stream import (FRAME_PAUSE as _FRAME_PAUSE,
 								_scroll as _stream_scroll, _stream_key,
-								_stream_mouse, _stream_run)
+								_stream_mouse, _stream_run, due as _stream_due)
 from program.tui_paint import (LEFT_MAX, LEFT_MIN, MIN_HEIGHT,
 							   MIN_WIDTH, _ANSI, _background, _blit, _entries,
 							   _left_sections, _paint_left, _paint_panel,
@@ -89,6 +90,10 @@ from tui import config
 # One repaint per quarter of the field's half-period keeps the blink even
 # without polling faster than the eye needs.
 _BLINK_TICK = 0.25
+
+# A live pane paints when the child wrote, but never faster than this: a
+# flooding child gets a smooth 60fps at most instead of a spin (#143).
+_MIN_FRAME = 1.0 / 60.0
 
 
 def handle(state, key):
@@ -288,15 +293,29 @@ def fullscreen(records, actions, cap=None):
 			tui.keys.raw_mode(), tui.mouse.reporting(screen.stream):
 		try:
 			while True:
+				frame_at = time.monotonic()
 				_resize(state, screen)
-				draw(screen, state, cap)
 				session = (state.get("stream") or {}).get("session")
-				if state.get("mode") == "stream" and session is not None:
+				live = state.get("mode") == "stream" and session is not None
+				if not live:
+					draw(screen, state, cap)
+				elif _stream_due(state, session):
+					# An idle pane skips the repaint entirely (#143); the state
+					# flags and the queue peek above decide, not a fixed tick.
+					state["stream"]["dirty"] = False
+					state["stream"]["status"] = session.status
+					draw(screen, state, cap)
+				if live:
 					# Char-forward: a live pane reads one key at a time and never
-					# coalesces or replays a burst into the child. The timeout
-					# keeps the frame loop painting while the child writes (or
-					# while the review pane waits for the child's exit).
-					key = tui.keys.read_key(timeout=_FRAME_PAUSE)
+					# coalesces or replays a burst into the child. Output paints
+					# immediately, capped at `_MIN_FRAME` while frames stay
+					# cheap; a frame that already outran the cap backs off to
+					# the tick, so a heavy child can never spin the loop.
+					elapsed = time.monotonic() - frame_at
+					timeout = _FRAME_PAUSE
+					if session.pending and elapsed < _MIN_FRAME:
+						timeout = _MIN_FRAME - elapsed
+					key = tui.keys.read_key(timeout=timeout)
 					batch = [] if key is None else [key]
 				elif _typing(state):
 					# An active text field repaints on its blink tick; the key,
@@ -306,7 +325,8 @@ def fullscreen(records, actions, cap=None):
 				else:
 					# One frame consumes the whole backlog: a held arrow repeats
 					# into the buffer, and coalesce() keeps the latest step per
-					# axis so the cursor stops where the user let go.
+					# axis so the cursor stops where the user let go instead of
+					# replaying it.
 					batch = tui.keys.drain(
 						lambda: tui.keys.read_key(timeout=0),
 						first=tui.keys.read_key())
