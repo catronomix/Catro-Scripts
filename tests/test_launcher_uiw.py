@@ -134,7 +134,7 @@ class NarrowFieldTests(_OptionsCase):
 								 "]")
 
 	def test_the_scrollback_field_stays_inside_the_border(self):
-		for width in (31, 39, 52):
+		for width in (27, 31, 39, 52):
 			with self.subTest(width=width):
 				state, options, body = self.options_state(width)
 				row = next(entry for entry in options["rows"]
@@ -191,6 +191,34 @@ class MouseCommitTests(_OptionsCase):
 		self.assertTrue(options["editing"])
 		self.assertTrue(limit.editing)
 		self.assertEqual(options["focus"], options["rows"].index(row))
+
+
+class ArgsMouseCommitTests(unittest.TestCase):
+	"""#147: the args pane's live draft commits on a click outside it too."""
+
+	def test_a_valid_args_draft_commits_and_the_click_moves_focus(self):
+		cap = _cap()
+		field = tui.TextField(0, 0, "", width=20, cap=cap)
+		check = tui.CheckField(0, 0, "verbose", False, cap=cap)
+		row = {"name": "src", "field": field, "check": None}
+		flag = {"name": "verbose", "field": None, "check": check}
+		panel = {"rows": [row, flag], "editing": True, "focus": 0}
+		state = {"items": [_item()], "focus": 0, "mode": "args",
+				 "pane": "right", "right_width": 60, "args": panel,
+				 "left_width": 0}
+		field.begin()
+		field.value, field.cursor = "notes.txt", len("notes.txt")
+		field.x, field.y = 10, 5
+		check.x, check.y = 30, 2
+		state["right_widgets"] = [(field, {"control": row}),
+								  (check, {"control": flag})]
+
+		views_tui._mouse(state, ("press", 31, 2, ()))
+		self.assertFalse(panel["editing"])
+		self.assertFalse(field.editing)
+		self.assertEqual(field.value, "notes.txt")
+		self.assertEqual(panel["focus"], 1)
+		self.assertEqual(state["pane"], "right")
 
 
 class OptionsButtonLeftTests(_OptionsCase):
