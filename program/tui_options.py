@@ -40,10 +40,20 @@ def _options_rows(state, width, cap):
 		return options
 	look = tui.palette.look()
 	index = LOOKS.index(look) if look in LOOKS else 0
-	cell = max(20, width - 4)
+	# The row lives between the marker and the frame's right border, so its
+	# whole content has `width - 4` columns; a narrow pane must shrink the
+	# fields instead of letting the row paint over the border (#148).
+	cell = max(0, width - 4)
 	editor_label = "Preferred editor: "
 	editor_suffix = " <script filename>"
-	editor_width = max(8, cell - 2 - len(editor_label) - len(editor_suffix))
+	room = cell - 2 - len(editor_label)
+	if room - len(editor_suffix) < 2:
+		# The trailing hint is the first thing to go: without room for a
+		# two-cell box the closing bracket would fall past the frame.
+		editor_suffix = ""
+	editor_width = max(2, room - len(editor_suffix))
+	scrollback_width = max(2, min(stream_options.FIELD_WIDTH,
+								  cell - 2 - len(stream_options.LABEL)))
 	limit_width = 6
 	options = {"rows": None, "focus": 0, "editing": False}
 	options["rows"] = [
@@ -58,7 +68,8 @@ def _options_rows(state, width, cap):
 			 0, 0, "TUI scripts: use embedded terminal",
 			 _flag("tui_terminal", False), cap=cap)},
 		{"kind": "scrollback", "key": "scrollback",
-		 "control": stream_options.ScrollbackControl(cap=cap)},
+		 "control": stream_options.ScrollbackControl(
+			 cap=cap, width=scrollback_width)},
 		{"kind": "check", "key": "print_history",
 		 "widget": tui.CheckField(
 			 0, 0, "Print command history on close",
@@ -251,6 +262,10 @@ def _options_key(state, key):
 	if key == "left":
 		if row["kind"] == "select":
 			row["widget"].cycle(-1)
+		elif row["kind"] == "buttons" and row["selected"] > 0:
+			# LEFT walks the button row back before it means "leave": only the
+			# leading button sends LEFT back to the menu (#149).
+			row["selected"] -= 1
 		else:
 			_back(state)
 		return None

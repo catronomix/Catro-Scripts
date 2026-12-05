@@ -139,6 +139,9 @@ def _paint_left(canvas, state, width, top, height, cap):
 				offset = focused[0]
 			elif focused[0] >= offset + interior:
 				offset = focused[0] - interior + 1
+		if focused:
+			# The focused list's page step: PgUp/PgDn move by one visible frame.
+			state["left_page"] = max(1, interior)
 		offset = max(0, min(offset, max(0, len(section["body"]) - interior)))
 		scrolls[section["title"]] = offset
 		frames[section["title"]] = (y, y + frame_height, interior,

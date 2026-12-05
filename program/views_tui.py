@@ -170,6 +170,40 @@ def _resize(state, screen):
 	return True
 
 
+def _draft_field(state):
+	"""The widget holding the pane's open draft, or None."""
+	mode = state.get("mode")
+	if mode == "options":
+		options = state.get("options") or {}
+		if not options.get("editing"):
+			return None
+		rows = options.get("rows") or []
+		focus = options.get("focus", 0)
+		if not 0 <= focus < len(rows):
+			return None
+		row = rows[focus]
+		return (row.get("limit") if row.get("kind") == "history"
+				else row.get("widget"))
+	if mode == "args":
+		panel = state.get("args") or {}
+		if not panel.get("editing"):
+			return None
+		rows = panel.get("rows") or []
+		focus = panel.get("focus", 0)
+		if not 0 <= focus < len(rows):
+			return None
+		return rows[focus].get("field")
+	return None
+
+
+def _release_draft(state):
+	"""Drop the pane's editing flag once the draft has left its field."""
+	if state.get("mode") == "options":
+		(state.get("options") or {})["editing"] = False
+	elif state.get("mode") == "args":
+		(state.get("args") or {})["editing"] = False
+
+
 def _mouse(state, event):
 	"""Mouse press/wheel: select and activate left rows, drive right widgets."""
 	kind, x, y = event[0], event[1], event[2]
@@ -217,6 +251,17 @@ def _mouse(state, event):
 		return None
 	if kind not in ("press", "double"):
 		return None
+	draft = _draft_field(state)
+	if draft is not None:
+		target = next((widget for widget, _ in state.get("right_widgets", [])
+					   if widget.hit_test(x, y)), None)
+		if target is not draft:
+			# Interacting with anything else closes the live field: a valid
+			# draft commits (an invalid one stays open, like TAB) and only ESC
+			# cancels (#147).
+			if not draft.commit():
+				return None
+			_release_draft(state)
 	if x < state.get("left_width", 0):
 		owner = state.get("left_hits", {}).get(y)
 		if owner is None:
